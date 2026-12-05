@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 540" width="1280" height="540" role="img" aria-label="Codex Manager architecture poster">
+  <rect width="1280" height="540" rx="10" fill="#F6F4EE"/>
+  <rect x="0" y="0" width="14" height="540" fill="#4338CA"/>
+  <text x="64" y="70" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="700" fill="#4338CA">CODEX MANAGER ARCHITECTURE OVERVIEW</text>
+  <text x="64" y="106" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="28" font-weight="700" fill="#15181C">Multi-Account Local OpenAI API Proxy and Manager</text>
+  
+  <g transform="translate(64, 136)">
+    <rect x="0" y="0" width="368" height="352" rx="8" fill="#EAE5DA"/>
+    <rect x="0" y="0" width="368" height="6" rx="2" fill="#4338CA"/>
+    <text x="24" y="42" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="700" fill="#4338CA">01 VAULT</text>
+    <text x="24" y="76" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">Encrypted Storage</text>
+    <rect x="24" y="122" width="8" height="8" fill="#4338CA"/><text x="44" y="132" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Stores API keys encrypted locally on</text><text x="44" y="152" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">disk</text><rect x="24" y="176" width="8" height="8" fill="#4338CA"/><text x="44" y="186" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Tracks per-account usage and quotas</text><rect x="24" y="230" width="8" height="8" fill="#4338CA"/><text x="44" y="240" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Zero third-party telemetry or sync</text><text x="44" y="260" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">cloud</text><rect x="24" y="284" width="8" height="8" fill="#4338CA"/><text x="44" y="294" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Clean separation of Rust core and UI</text>
+  </g>
+  <g transform="translate(456, 136)">
+    <rect x="0" y="0" width="368" height="352" rx="8" fill="#EAE5DA"/>
+    <rect x="0" y="0" width="368" height="6" rx="2" fill="#0F766E"/>
+    <text x="24" y="42" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="700" fill="#0F766E">02 PROXY</text>
+    <text x="24" y="76" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">4 Routing Strategies</text>
+    <rect x="24" y="122" width="8" height="8" fill="#0F766E"/><text x="44" y="132" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">OpenAI-compatible local HTTP</text><text x="44" y="152" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">endpoint</text><rect x="24" y="176" width="8" height="8" fill="#0F766E"/><text x="44" y="186" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Supports 4 configurable routing</text><text x="44" y="206" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">strategies</text><rect x="24" y="230" width="8" height="8" fill="#0F766E"/><text x="44" y="240" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Automatic failover on rate limits or</text><text x="44" y="260" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">errors</text><rect x="24" y="284" width="8" height="8" fill="#0F766E"/><text x="44" y="294" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Transparent request/usage accounting</text>
+  </g>
+  <g transform="translate(848, 136)">
+    <rect x="0" y="0" width="368" height="352" rx="8" fill="#EAE5DA"/>
+    <rect x="0" y="0" width="368" height="6" rx="2" fill="#4338CA"/>
+    <text x="24" y="42" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="700" fill="#4338CA">03 STATUS</text>
+    <text x="24" y="76" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="20" font-weight="700" fill="#15181C">Engineering Rigor</text>
+    <rect x="24" y="122" width="8" height="8" fill="#4338CA"/><text x="44" y="132" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Rust backend and React UI tested in</text><text x="44" y="152" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">CI</text><rect x="24" y="176" width="8" height="8" fill="#4338CA"/><text x="44" y="186" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">CodeQL and updated Cargo security</text><text x="44" y="206" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="13" font-weight="400" fill="#4B5563">deps</text><rect x="24" y="230" width="8" height="8" fill="#4338CA"/><text x="44" y="240" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">Transparent WIP scope for UI wiring</text><rect x="24" y="284" width="8" height="8" fill="#4338CA"/><text x="44" y="294" font-family="'DejaVu Sans', 'Noto Sans', sans-serif" font-size="15" font-weight="400" fill="#15181C">MIT licensed local developer utility</text>
+  </g>
+</svg>

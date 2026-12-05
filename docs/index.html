@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex Manager | muhib-karim</title>
+  <meta name="description" content="Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.">
+  <meta property="og:title" content="Codex Manager">
+  <meta property="og:description" content="Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.">
+  <meta property="og:image" content="https://muhib-karim.github.io/codex-manager/assets/brand/banner.png">
+  <link rel="icon" type="image/svg+xml" href="./assets/brand/logo.svg">
+  <style>
+    :root {
+      --bg: #F6F4EE;
+      --surface: #EAE5DA;
+      --ink: #15181C;
+      --muted: #4B5563;
+      --accent: #4338CA;
+      --accent2: #0F766E;
+      --btn-fg: #FFFFFF;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Noto Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-weight: 400;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.6;
+    }
+    .bar { height: 6px; background: var(--accent); width: 100%; }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 24px 72px; }
+    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 48px; }
+    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
+    .brand img { width: 40px; height: 40px; border-radius: 6px; }
+    .brand strong { font-size: 20px; font-weight: 700; }
+    .nav { display: flex; gap: 12px; flex-wrap: wrap; }
+    .btn {
+      display: inline-block;
+      padding: 10px 16px;
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .btn-primary { background: var(--accent); color: var(--btn-fg); }
+    .hero h1 { font-size: 40px; line-height: 1.15; margin: 0 0 16px; font-weight: 700; }
+    .hero p { font-size: 20px; color: var(--muted); max-width: 760px; margin: 0 0 28px; }
+    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 36px; }
+    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 44px; }
+    .metric { background: var(--surface); border-radius: 6px; padding: 18px 20px; }
+    .metric strong { display: block; font-size: 20px; font-weight: 700; color: var(--ink); }
+    .metric span { display: block; font-size: 14px; color: var(--muted); margin-top: 4px; }
+    .cmd-panel { background: var(--surface); border-radius: 8px; padding: 24px; margin-bottom: 44px; }
+    .cmd-panel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 700; }
+    .cmd-box { background: #15181C; color: #F6F4EE; border-radius: 6px; padding: 14px 16px; font-size: 15px; overflow-x: auto; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 36px; }
+    .card { background: var(--surface); border-radius: 8px; padding: 24px; }
+    .kicker { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+    .card h3 { margin: 0 0 12px; font-size: 20px; font-weight: 700; }
+    .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 15px; }
+    .card li { margin: 6px 0; }
+    .poster { width: 100%; border-radius: 8px; display: block; }
+    .footer { margin-top: 56px; font-size: 14px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    .footer a { color: var(--accent); text-decoration: none; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <div class="bar"></div>
+  <div class="wrap">
+    <header class="topbar">
+      <a class="brand" href="https://github.com/muhib-karim/codex-manager">
+        <img src="./assets/brand/logo.svg" alt="Codex Manager logo">
+        <strong>Codex Manager</strong>
+      </a>
+      <div class="nav">
+        <a class="btn" href="https://github.com/muhib-karim/codex-manager">GitHub</a>
+        <a class="btn btn-primary" href="https://github.com/muhib-karim/codex-manager#readme">Documentation</a>
+      </div>
+    </header>
+    <section class="hero">
+      <h1>Codex Manager</h1>
+      <p>Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.</p>
+      <div class="actions">
+        <a class="btn btn-primary" href="https://github.com/muhib-karim/codex-manager">View Repository</a>
+        <a class="btn" href="https://github.com/muhib-karim/codex-manager/releases">Releases</a>
+        <a class="btn" href="https://github.com/muhib-karim/codex-manager/blob/main/SECURITY.md">Security</a>
+      </div>
+    </section>
+    <section class="metrics"><div class="metric"><strong>Tauri v2 + Rust</strong><span>Encrypted local account vault</span></div><div class="metric"><strong>4 Routing Modes</strong><span>Local OpenAI-compatible proxy</span></div><div class="metric"><strong>Linted + Tested</strong><span>Rust and React CI verified</span></div></section>
+    <section class="cmd-panel">
+      <h2>Quickstart</h2>
+      <div class="cmd-box">git clone https://github.com/muhib-karim/codex-manager.git &amp;&amp; cd codex-manager &amp;&amp; npm install &amp;&amp; npm run tauri dev</div>
+    </section>
+    <section class="grid">
+        <div class="card">
+          <div class="kicker" style="color:#4338CA">01 VAULT</div>
+          <h3>Encrypted Storage</h3>
+          <ul><li>Stores API keys encrypted locally on disk</li><li>Tracks per-account usage and quotas</li><li>Zero third-party telemetry or sync cloud</li><li>Clean separation of Rust core and UI</li></ul>
+        </div>
+        <div class="card">
+          <div class="kicker" style="color:#0F766E">02 PROXY</div>
+          <h3>4 Routing Strategies</h3>
+          <ul><li>OpenAI-compatible local HTTP endpoint</li><li>Supports 4 configurable routing strategies</li><li>Automatic failover on rate limits or errors</li><li>Transparent request/usage accounting</li></ul>
+        </div>
+        <div class="card">
+          <div class="kicker" style="color:#4338CA">03 STATUS</div>
+          <h3>Engineering Rigor</h3>
+          <ul><li>Rust backend and React UI tested in CI</li><li>CodeQL and updated Cargo security deps</li><li>Transparent WIP scope for UI wiring</li><li>MIT licensed local developer utility</li></ul>
+        </div></section>
+    <img class="poster" src="./assets/brand/poster.png" alt="Codex Manager architecture overview">
+    <footer class="footer">
+      <span>MIT License · muhib-karim/codex-manager</span>
+      <span><a href="https://github.com/muhib-karim/codex-manager">Source</a> · <a href="https://github.com/muhib-karim/codex-manager/issues">Issues</a></span>
+    </footer>
+  </div>
+</body>
+</html>
