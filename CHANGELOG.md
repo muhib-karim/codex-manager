@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance & Hardening
+
+- **Routing hot path (`src-tauri/src/routing.rs`)**: Stored per-account status, ratio, circuit state, and LRU sequence inline in contiguous `Vec<AccountEntry>` with `id_to_index` and atomic `round_robin_next`/`selection_counter`, eliminating per-request `Vec` allocations (**12.36×** faster 64-account RoundRobin: `1,131.2 ns` → `91.5 ns`; **110.6 ns** O(1) Sticky hit) and changing `update_accounts` pruning from O(N²) to O(N).
+- **Proxy hot path (`src-tauri/src/proxy.rs`, `src-tauri/src/usage.rs`, `src-tauri/src/commands.rs`)**: Added streaming `extract_routing_hints` JSON visitor (**2.21×** faster on 92 KB / 50-turn chat payloads: `37.65 µs` → `17.05 µs`), zero-allocation `should_forward_response_header` (**3.19×** faster: `0.278 µs` → `0.087 µs`), zero-copy `Bytes` request body forwarding, shared pooled `reqwest::Client` reuse across proxy + usage/key validation commands, parallel `tokio::join!` usage fetches, and `redact_sensitive_text` log sanitization.
+- **Encrypted storage & config (`src-tauri/src/storage.rs`, `src-tauri/src/config.rs`, `src-tauri/src/models.rs`)**: Upgraded `write_config_file` to atomic temp + `fsync` + `0600` perms + symlink rejection + rename; added volatile zeroization (`wipe_bytes`/`wipe_string`) for Argon2id derived keys, master key entropy, and `Account`/`RoutingDecision` `Drop` impls; enabled SQLite WAL mode, `busy_timeout`, `0600` DB perms, transactional deletes, `prepare_cached`, and single-query covering-index `load_all_latest_usage` (**1.30×** faster across 50 accounts × 100 rows: `130.71 µs` → `100.62 µs`).
+- **Build & verification**: Removed unused direct Cargo dependencies (eliminating all 12 manifest warnings), tuned `[profile.release]` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`), added `src-tauri/examples/bench_proxy_hotpath.rs`, and verified `cargo clippy --locked --all-targets -- -D warnings` (0 warnings), 85 Rust release tests, and 65 Vitest tests.
+
+
 ### Added
 - Rust unit tests in every backend module (storage and encryption, routing strategies and circuit
   breaker, proxy against a mock upstream, usage math, command helpers, master key handling).

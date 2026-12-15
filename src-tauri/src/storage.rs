@@ -7,10 +7,11 @@ use chrono::{DateTime, Utc};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use rusqlite::{params, Connection, OptionalExtension, Row};
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 
-use crate::models::{Account, AccountId, UsageSnapshot};
+use crate::models::{wipe_bytes, Account, AccountId, UsageSnapshot};
 
 /// Metadata key holding the base64 Argon2 salt for this database.
 const SALT_KEY: &str = "kdf_salt";
@@ -30,6 +31,27 @@ pub struct EncryptedStore {
 
 fn conversion_error(message: String) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, message.into())
+}
+
+#[cfg(unix)]
+fn restrict_db_file(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn restrict_db_file(_path: &Path) {}
+
+fn configure_connection(conn: &Connection, is_file_backed: bool) -> Result<()> {
+    conn.busy_timeout(std::time::Duration::from_millis(5_000))
+        .context("Failed to configure SQLite busy timeout")?;
+    let mut pragmas = String::from("PRAGMA foreign_keys = ON;");
+    if is_file_backed {
+        pragmas.push_str("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;");
+    }
+    conn.execute_batch(&pragmas)
+        .context("Failed to configure SQLite pragmas")?;
+    Ok(())
 }
 
 fn init_schema(conn: &Connection) -> Result<()> {
@@ -68,6 +90,7 @@ fn init_schema(conn: &Connection) -> Result<()> {
         );
 
         CREATE INDEX IF NOT EXISTS idx_usage_account ON usage_snapshots(account_id);
+        CREATE INDEX IF NOT EXISTS idx_usage_account_latest ON usage_snapshots(account_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_usage_timestamp ON usage_snapshots(timestamp);
 
         CREATE TABLE IF NOT EXISTS metadata (
@@ -126,30 +149,67 @@ fn load_or_create_salt(conn: &Connection) -> Result<Vec<u8>> {
     Ok(salt)
 }
 
-/// Derive the AES-256-GCM cipher from the master key with Argon2id.
+/// Derive the AES-256-GCM cipher from the master key with Argon2id and immediately wipe
+/// the raw 256-bit key bytes from stack memory.
 fn derive_cipher(master_key: &str, salt: &[u8]) -> Result<Aes256Gcm> {
     let mut key_bytes = [0u8; 32];
-    Argon2::default()
+    let derive_res = Argon2::default()
         .hash_password_into(master_key.as_bytes(), salt, &mut key_bytes)
-        .map_err(|e| anyhow::anyhow!("Key derivation failed: {e}"))?;
+        .map_err(|e| anyhow::anyhow!("Key derivation failed: {e}"));
+    if let Err(err) = derive_res {
+        wipe_bytes(&mut key_bytes);
+        return Err(err);
+    }
     let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
-    Ok(Aes256Gcm::new(key))
+    let cipher = Aes256Gcm::new(key);
+    wipe_bytes(&mut key_bytes);
+    Ok(cipher)
+}
+
+fn row_to_usage_snapshot(row: &Row<'_>, account_id: AccountId) -> rusqlite::Result<UsageSnapshot> {
+    let tokens_used: Option<i64> = row.get("tokens_used")?;
+    let cost_estimate: Option<f64> = row.get("cost_estimate")?;
+    let hard_limit: Option<f64> = row.get("hard_limit")?;
+    let soft_limit: Option<f64> = row.get("soft_limit")?;
+    let remaining_budget: Option<f64> = row.get("remaining_budget")?;
+    let daily_usage: Option<f64> = row.get("daily_usage")?;
+    let monthly_usage: Option<f64> = row.get("monthly_usage")?;
+    let timestamp_text: String = row.get("timestamp")?;
+    let timestamp: DateTime<Utc> = timestamp_text
+        .parse::<DateTime<Utc>>()
+        .map_err(|e| conversion_error(format!("invalid timestamp: {e}")))?;
+
+    Ok(UsageSnapshot {
+        account_id,
+        tokens_used: u64::try_from(tokens_used.unwrap_or(0)).unwrap_or(0),
+        cost_estimate: cost_estimate.unwrap_or(0.0),
+        hard_limit,
+        soft_limit,
+        remaining_budget,
+        daily_usage: daily_usage.unwrap_or(0.0),
+        monthly_usage: monthly_usage.unwrap_or(0.0),
+        timestamp,
+    })
 }
 
 impl EncryptedStore {
-    /// Initialize or open the database file
+    /// Initialize or open the database file with owner-only permissions (0600 on Unix) and WAL mode.
     pub fn open(db_path: &Path, master_key: &str) -> Result<Self> {
         let conn = Connection::open(db_path).context("Failed to open database")?;
-        Self::from_connection(conn, master_key)
+        restrict_db_file(db_path);
+        let store = Self::from_connection(conn, master_key, true)?;
+        restrict_db_file(db_path);
+        Ok(store)
     }
 
     /// Create an in-memory database (for testing)
     pub fn open_in_memory(master_key: &str) -> Result<Self> {
         let conn = Connection::open_in_memory().context("Failed to open in-memory database")?;
-        Self::from_connection(conn, master_key)
+        Self::from_connection(conn, master_key, false)
     }
 
-    fn from_connection(conn: Connection, master_key: &str) -> Result<Self> {
+    fn from_connection(conn: Connection, master_key: &str, is_file_backed: bool) -> Result<Self> {
+        configure_connection(&conn, is_file_backed)?;
         init_schema(&conn)?;
         let salt = load_or_create_salt(&conn)?;
         let cipher = derive_cipher(master_key, &salt)?;
@@ -230,7 +290,14 @@ impl EncryptedStore {
             .decrypt(nonce, &combined[NONCE_LEN..])
             .map_err(|_| anyhow::anyhow!("Decryption failed"))?;
 
-        String::from_utf8(plaintext).context("Invalid UTF-8 in decrypted data")
+        match String::from_utf8(plaintext) {
+            Ok(text) => Ok(text),
+            Err(err) => {
+                let mut bytes = err.into_bytes();
+                wipe_bytes(&mut bytes);
+                anyhow::bail!("Invalid UTF-8 in decrypted data")
+            }
+        }
     }
 
     /// Build an account from a database row. Every conversion failure is
@@ -298,40 +365,42 @@ impl EncryptedStore {
         let last_used = account.last_used.map(|t| t.to_rfc3339());
 
         let conn = self.lock();
-        conn.execute(
-            r#"
-            INSERT INTO accounts (
-                id, label, api_key_encrypted, org_id, model_scope,
-                daily_limit, monthly_limit, priority, enabled,
-                created_at, updated_at, last_used
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
-            ON CONFLICT(id) DO UPDATE SET
-                label = excluded.label,
-                api_key_encrypted = excluded.api_key_encrypted,
-                org_id = excluded.org_id,
-                model_scope = excluded.model_scope,
-                daily_limit = excluded.daily_limit,
-                monthly_limit = excluded.monthly_limit,
-                priority = excluded.priority,
-                enabled = excluded.enabled,
-                updated_at = excluded.updated_at,
-                last_used = excluded.last_used
-            "#,
-            params![
-                account.id.to_string(),
-                account.label,
-                encrypted_key,
-                account.org_id,
-                model_scope_json,
-                account.daily_limit,
-                account.monthly_limit,
-                account.priority,
-                i64::from(account.enabled),
-                account.created_at.to_rfc3339(),
-                account.updated_at.to_rfc3339(),
-                last_used,
-            ],
-        )
+        let mut stmt = conn
+            .prepare_cached(
+                r#"
+                INSERT INTO accounts (
+                    id, label, api_key_encrypted, org_id, model_scope,
+                    daily_limit, monthly_limit, priority, enabled,
+                    created_at, updated_at, last_used
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                ON CONFLICT(id) DO UPDATE SET
+                    label = excluded.label,
+                    api_key_encrypted = excluded.api_key_encrypted,
+                    org_id = excluded.org_id,
+                    model_scope = excluded.model_scope,
+                    daily_limit = excluded.daily_limit,
+                    monthly_limit = excluded.monthly_limit,
+                    priority = excluded.priority,
+                    enabled = excluded.enabled,
+                    updated_at = excluded.updated_at,
+                    last_used = excluded.last_used
+                "#,
+            )
+            .context("Failed to prepare account upsert")?;
+        stmt.execute(params![
+            account.id.to_string(),
+            account.label,
+            encrypted_key,
+            account.org_id,
+            model_scope_json,
+            account.daily_limit,
+            account.monthly_limit,
+            account.priority,
+            i64::from(account.enabled),
+            account.created_at.to_rfc3339(),
+            account.updated_at.to_rfc3339(),
+            last_used,
+        ])
         .context("Failed to save account")?;
 
         Ok(())
@@ -341,7 +410,7 @@ impl EncryptedStore {
     pub fn load_accounts(&self) -> Result<Vec<Account>> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare("SELECT * FROM accounts ORDER BY priority DESC, created_at ASC")
+            .prepare_cached("SELECT * FROM accounts ORDER BY priority DESC, created_at ASC")
             .context("Failed to prepare account query")?;
         let rows = stmt
             .query_map([], |row| self.row_to_account(row))
@@ -359,7 +428,7 @@ impl EncryptedStore {
     pub fn load_account(&self, id: AccountId) -> Result<Option<Account>> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare("SELECT * FROM accounts WHERE id = ?1")
+            .prepare_cached("SELECT * FROM accounts WHERE id = ?1")
             .context("Failed to prepare account query")?;
         let account = stmt
             .query_row(params![id.to_string()], |row| self.row_to_account(row))
@@ -368,17 +437,22 @@ impl EncryptedStore {
         Ok(account)
     }
 
-    /// Delete an account and its usage history
+    /// Atomically delete an account and its usage history in a single transaction.
     pub fn delete_account(&self, id: AccountId) -> Result<bool> {
-        let conn = self.lock();
-        conn.execute(
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction()
+            .context("Failed to start delete transaction")?;
+        let id_str = id.to_string();
+        tx.execute(
             "DELETE FROM usage_snapshots WHERE account_id = ?1",
-            params![id.to_string()],
+            params![&id_str],
         )
         .context("Failed to delete usage snapshots")?;
-        let rows = conn
-            .execute("DELETE FROM accounts WHERE id = ?1", params![id.to_string()])
+        let rows = tx
+            .execute("DELETE FROM accounts WHERE id = ?1", params![&id_str])
             .context("Failed to delete account")?;
+        tx.commit().context("Failed to commit delete transaction")?;
         Ok(rows > 0)
     }
 
@@ -386,35 +460,37 @@ impl EncryptedStore {
     pub fn save_usage_snapshot(&self, snapshot: &UsageSnapshot) -> Result<()> {
         let tokens_used = i64::try_from(snapshot.tokens_used).unwrap_or(i64::MAX);
         let conn = self.lock();
-        conn.execute(
-            r#"
-            INSERT INTO usage_snapshots (
-                account_id, tokens_used, cost_estimate, hard_limit,
-                soft_limit, remaining_budget, daily_usage, monthly_usage, timestamp
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
-            "#,
-            params![
-                snapshot.account_id.to_string(),
-                tokens_used,
-                snapshot.cost_estimate,
-                snapshot.hard_limit,
-                snapshot.soft_limit,
-                snapshot.remaining_budget,
-                snapshot.daily_usage,
-                snapshot.monthly_usage,
-                snapshot.timestamp.to_rfc3339(),
-            ],
-        )
+        let mut stmt = conn
+            .prepare_cached(
+                r#"
+                INSERT INTO usage_snapshots (
+                    account_id, tokens_used, cost_estimate, hard_limit,
+                    soft_limit, remaining_budget, daily_usage, monthly_usage, timestamp
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                "#,
+            )
+            .context("Failed to prepare usage snapshot insert")?;
+        stmt.execute(params![
+            snapshot.account_id.to_string(),
+            tokens_used,
+            snapshot.cost_estimate,
+            snapshot.hard_limit,
+            snapshot.soft_limit,
+            snapshot.remaining_budget,
+            snapshot.daily_usage,
+            snapshot.monthly_usage,
+            snapshot.timestamp.to_rfc3339(),
+        ])
         .context("Failed to save usage snapshot")?;
 
         Ok(())
     }
 
-    /// Load the latest usage snapshot for an account
+    /// Load the latest usage snapshot for a single account
     pub fn load_latest_usage(&self, account_id: AccountId) -> Result<Option<UsageSnapshot>> {
         let conn = self.lock();
         let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT * FROM usage_snapshots WHERE account_id = ?1 \
                  ORDER BY id DESC LIMIT 1",
             )
@@ -422,34 +498,45 @@ impl EncryptedStore {
 
         let snapshot = stmt
             .query_row(params![account_id.to_string()], |row| {
-                let tokens_used: Option<i64> = row.get("tokens_used")?;
-                let cost_estimate: Option<f64> = row.get("cost_estimate")?;
-                let hard_limit: Option<f64> = row.get("hard_limit")?;
-                let soft_limit: Option<f64> = row.get("soft_limit")?;
-                let remaining_budget: Option<f64> = row.get("remaining_budget")?;
-                let daily_usage: Option<f64> = row.get("daily_usage")?;
-                let monthly_usage: Option<f64> = row.get("monthly_usage")?;
-                let timestamp_text: String = row.get("timestamp")?;
-                let timestamp: DateTime<Utc> = timestamp_text
-                    .parse::<DateTime<Utc>>()
-                    .map_err(|e| conversion_error(format!("invalid timestamp: {e}")))?;
-
-                Ok(UsageSnapshot {
-                    account_id,
-                    tokens_used: u64::try_from(tokens_used.unwrap_or(0)).unwrap_or(0),
-                    cost_estimate: cost_estimate.unwrap_or(0.0),
-                    hard_limit,
-                    soft_limit,
-                    remaining_budget,
-                    daily_usage: daily_usage.unwrap_or(0.0),
-                    monthly_usage: monthly_usage.unwrap_or(0.0),
-                    timestamp,
-                })
+                row_to_usage_snapshot(row, account_id)
             })
             .optional()
             .context("Failed to load usage snapshot")?;
 
         Ok(snapshot)
+    }
+
+    /// Load the latest usage snapshot for all accounts in a single indexed SQL query
+    /// (eliminating N+1 queries during startup and routing refreshes).
+    pub fn load_all_latest_usage(&self) -> Result<HashMap<AccountId, UsageSnapshot>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT u.* FROM accounts a \
+                 JOIN usage_snapshots u ON u.id = ( \
+                     SELECT s.id FROM usage_snapshots s \
+                     WHERE s.account_id = a.id \
+                     ORDER BY s.id DESC LIMIT 1 \
+                 )",
+            )
+            .context("Failed to prepare batch usage query")?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let id_text: String = row.get("account_id")?;
+                let account_id: AccountId = id_text
+                    .parse::<AccountId>()
+                    .map_err(|e| conversion_error(format!("invalid account_id: {e}")))?;
+                row_to_usage_snapshot(row, account_id)
+            })
+            .context("Failed to query latest usage snapshots")?;
+
+        let mut map = HashMap::new();
+        for row in rows {
+            let snapshot = row.context("Failed to parse usage snapshot")?;
+            map.insert(snapshot.account_id, snapshot);
+        }
+        Ok(map)
     }
 
     /// Get database metadata
@@ -489,6 +576,8 @@ mod tests {
     impl Drop for TempDb {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_file(format!("{}-wal", self.path.display()));
+            let _ = std::fs::remove_file(format!("{}-shm", self.path.display()));
         }
     }
 
@@ -528,6 +617,13 @@ mod tests {
         {
             let store = EncryptedStore::open(&db.path, "correct horse").unwrap();
             store.save_account(&account).unwrap();
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&db.path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
         }
 
         let reopened = EncryptedStore::open(&db.path, "correct horse").unwrap();
@@ -627,28 +723,42 @@ mod tests {
     }
 
     #[test]
-    fn latest_usage_snapshot_wins_and_delete_removes_history() {
+    fn latest_usage_snapshot_wins_and_batch_loader_matches() {
         let store = EncryptedStore::open_in_memory("master").unwrap();
-        let account = sample_account();
-        store.save_account(&account).unwrap();
-        assert!(store.load_latest_usage(account.id).unwrap().is_none());
+        let a = sample_account();
+        let b = Account::new(
+            "Secondary".to_string(),
+            "sk-test-second-999999999".to_string(),
+        );
+        store.save_account(&a).unwrap();
+        store.save_account(&b).unwrap();
+        assert!(store.load_latest_usage(a.id).unwrap().is_none());
 
-        let mut first = UsageSnapshot::new(account.id);
+        let mut first = UsageSnapshot::new(a.id);
         first.monthly_usage = 10.0;
         store.save_usage_snapshot(&first).unwrap();
-        let mut second = UsageSnapshot::new(account.id);
+        let mut second = UsageSnapshot::new(a.id);
         second.monthly_usage = 25.5;
         second.hard_limit = Some(120.0);
         store.save_usage_snapshot(&second).unwrap();
 
-        let latest = store.load_latest_usage(account.id).unwrap().unwrap();
+        let mut b_snap = UsageSnapshot::new(b.id);
+        b_snap.monthly_usage = 4.25;
+        store.save_usage_snapshot(&b_snap).unwrap();
+
+        let latest = store.load_latest_usage(a.id).unwrap().unwrap();
         assert_eq!(latest.monthly_usage, 25.5);
         assert_eq!(latest.hard_limit, Some(120.0));
 
-        assert!(store.delete_account(account.id).unwrap());
-        assert!(store.load_account(account.id).unwrap().is_none());
-        assert!(store.load_latest_usage(account.id).unwrap().is_none());
-        assert!(!store.delete_account(account.id).unwrap());
+        let batch = store.load_all_latest_usage().unwrap();
+        assert_eq!(batch.len(), 2);
+        assert_eq!(batch.get(&a.id).unwrap().monthly_usage, 25.5);
+        assert_eq!(batch.get(&b.id).unwrap().monthly_usage, 4.25);
+
+        assert!(store.delete_account(a.id).unwrap());
+        assert!(store.load_account(a.id).unwrap().is_none());
+        assert!(store.load_latest_usage(a.id).unwrap().is_none());
+        assert!(!store.delete_account(a.id).unwrap());
     }
 
     #[test]

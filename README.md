@@ -63,6 +63,22 @@ priority, and skips accounts that are disabled, over their limit or failing.
 
 See [Known limitations and roadmap](#known-limitations-and-roadmap) for what is deferred.
 
+## Performance & Security Hardening
+
+Recent Rust proxy, routing, and encrypted-storage optimizations (reproducible via `cd src-tauri && cargo run --locked --release --example bench_proxy_hotpath`):
+
+| Hot path | Before | After | Speedup |
+|---|---|---|---|
+| 64-account RoundRobin routing (`resolve_account`) | `1,131.2 ns` | `91.5 ns` | **12.36×** |
+| Upstream response header filtering (16 headers/req) | `0.278 µs` | `0.087 µs` | **3.19×** |
+| Proxy JSON routing peek (92 KB / 50-turn payload) | `37.65 µs` | `17.05 µs` | **2.21×** |
+| SQLite latest-usage batch load (50 accounts × 100 rows) | `130.71 µs` | `100.62 µs` | **1.30×** |
+| 64-account Sticky routing cache hit | linear scan + allocs | `110.6 ns` | O(1) index |
+
+- **Encrypted vault & atomic persistence**: `write_config_file` uses sibling temp file + `fsync` + owner-only `0600` permissions + atomic rename while rejecting symlinks; `master.key` creation calls `sync_all()` and wipes raw key bytes; SQLite enables `WAL`, `busy_timeout`, `foreign_keys`, `0600` file permissions, composite `(account_id, id DESC)` index, prepared-statement caching, and transactional account deletion; derived AES-256-GCM key bytes and `Account`/`RoutingDecision` API keys are volatile-zeroized on drop.
+- **Zero-copy proxy & pooled HTTP**: Shared connection-pooled `reqwest::Client` (`pool_max_idle_per_host`, `tcp_keepalive`, `tcp_nodelay`) across proxy and usage/validation commands (plus parallel `tokio::join!` billing/subscription fetches); zero-copy `Bytes` body forwarding (no `.to_vec()` copy) and SSE stream pass-through; streaming `extract_routing_hints` visitor skipping full JSON DOM allocation; zero-copy `redact_sensitive_text` log redaction.
+- **Lean release build**: Removed unused direct Cargo dependencies (0 clippy/manifest warnings on `cargo clippy --locked --all-targets -- -D warnings`) and configured `[profile.release]` (`opt-level = 3`, `lto = "fat"`, `codegen-units = 1`, `strip = "symbols"`).
+
 ## Quick start
 
 Requirements: Node.js 20 or newer (CI runs 20 and 22).

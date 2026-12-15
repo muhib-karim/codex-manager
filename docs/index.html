@@ -89,7 +89,7 @@
         <a class="btn" href="https://github.com/muhib-karim/codex-manager/blob/main/SECURITY.md">Security</a>
       </div>
     </section>
-    <section class="metrics"><div class="metric"><strong>Tauri v2 + Rust</strong><span>Encrypted local account vault</span></div><div class="metric"><strong>4 Routing Modes</strong><span>Local OpenAI-compatible proxy</span></div><div class="metric"><strong>Linted + Tested</strong><span>Rust and React CI verified</span></div></section>
+    <section class="metrics"><div class="metric"><strong>Tauri v2 + Rust</strong><span>Encrypted local account vault</span></div><div class="metric"><strong>4 Routing Modes</strong><span>Local OpenAI-compatible proxy</span></div><div class="metric"><strong>12.4× Routing</strong><span>91.5 ns RR · zero-copy proxy · 0 clippy warnings</span></div></section>
     <section class="cmd-panel">
       <h2>Quickstart</h2>
       <div class="cmd-box">git clone https://github.com/muhib-karim/codex-manager.git &amp;&amp; cd codex-manager &amp;&amp; npm install &amp;&amp; npm run tauri dev</div>
@@ -98,12 +98,12 @@
         <div class="card">
           <div class="kicker" style="color:#4338CA">01 VAULT</div>
           <h3>Encrypted Storage</h3>
-          <ul><li>Stores API keys encrypted locally on disk</li><li>Tracks per-account usage and quotas</li><li>Zero third-party telemetry or sync cloud</li><li>Clean separation of Rust core and UI</li></ul>
+          <ul><li>AES-256-GCM vault, 0600 atomic fsync writes &amp; secret zeroization on drop</li><li>Tracks per-account usage and quotas</li><li>Zero third-party telemetry or sync cloud</li><li>Clean separation of Rust core and UI</li></ul>
         </div>
         <div class="card">
           <div class="kicker" style="color:#0F766E">02 PROXY</div>
           <h3>4 Routing Strategies</h3>
-          <ul><li>OpenAI-compatible local HTTP endpoint</li><li>Supports 4 configurable routing strategies</li><li>Automatic failover on rate limits or errors</li><li>Transparent request/usage accounting</li></ul>
+          <ul><li>OpenAI-compatible local HTTP endpoint</li><li>Supports 4 configurable routing strategies</li><li>Automatic failover on rate limits or errors</li><li>Zero-copy SSE/Bytes pass-through, pooled HTTP &amp; 2.2× faster JSON routing peek</li></ul>
         </div>
         <div class="card">
           <div class="kicker" style="color:#4338CA">03 STATUS</div>

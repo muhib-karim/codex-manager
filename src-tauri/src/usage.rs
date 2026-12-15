@@ -6,7 +6,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use tracing::{debug, warn};
 
-use crate::models::{Account, AccountId, UsageSnapshot, ValidationResult};
+use crate::models::{redact_sensitive_text, Account, AccountId, UsageSnapshot, ValidationResult};
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com";
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -88,6 +88,10 @@ impl OpenAIClient {
         let http = Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(30))
+            .pool_max_idle_per_host(32)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(60))
+            .tcp_nodelay(true)
             .build()
             .unwrap_or_else(|_| Client::new());
         Self {
@@ -119,18 +123,33 @@ impl OpenAIClient {
         let now = Utc::now();
         let today_index = day_index(now.timestamp());
 
-        let spend = match self.fetch_billing_usage(account, now.date_naive()).await {
+        let (billing_res, sub_res) = tokio::join!(
+            self.fetch_billing_usage(account, now.date_naive()),
+            self.fetch_subscription(account)
+        );
+
+        let spend = match billing_res {
             Ok(response) => Some(summarize_billing(&response, today_index)),
             Err(e) => {
-                warn!("Failed to fetch billing usage for {}: {}", account.label, e);
+                let msg = e.to_string();
+                warn!(
+                    "Failed to fetch billing usage for {}: {}",
+                    account.label,
+                    redact_sensitive_text(&msg)
+                );
                 None
             }
         };
 
-        let limits = match self.fetch_subscription(account).await {
+        let limits = match sub_res {
             Ok(subscription) => Some((subscription.hard_limit_usd, subscription.soft_limit_usd)),
             Err(e) => {
-                warn!("Failed to fetch subscription for {}: {}", account.label, e);
+                let msg = e.to_string();
+                warn!(
+                    "Failed to fetch subscription for {}: {}",
+                    account.label,
+                    redact_sensitive_text(&msg)
+                );
                 None
             }
         };
@@ -286,6 +305,10 @@ impl UsagePoller {
             min_interval: Duration::from_secs(60),
             max_interval: Duration::from_secs(3600),
         }
+    }
+
+    pub fn client(&self) -> &OpenAIClient {
+        &self.client
     }
 
     pub async fn poll_account(&self, account: &Account) -> Result<UsageSnapshot> {

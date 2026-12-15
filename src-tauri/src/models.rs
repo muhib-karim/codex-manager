@@ -1,9 +1,114 @@
+use std::borrow::Cow;
+use std::sync::atomic::{compiler_fence, Ordering};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// Unique identifier for accounts
 pub type AccountId = Uuid;
+
+/// Overwrite sensitive bytes in memory with zeros using volatile writes and a compiler fence
+/// so LLVM cannot dead-store-eliminate the wipe.
+pub fn wipe_bytes(buf: &mut [u8]) {
+    for byte in buf.iter_mut() {
+        // SAFETY: `byte` is a valid, aligned, uniquely borrowed mutable reference.
+        unsafe {
+            std::ptr::write_volatile(byte, 0);
+        }
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+/// Zeroize the active UTF-8 buffer of a `String` before clearing/dropping it.
+pub fn wipe_string(secret: &mut String) {
+    // SAFETY: Writing all 0x00 bytes leaves valid UTF-8 (NUL bytes), then `clear()` resets len to 0.
+    unsafe {
+        wipe_bytes(secret.as_bytes_mut());
+    }
+    secret.clear();
+}
+
+fn is_secret_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.')
+}
+
+fn matches_ascii_ignore_case(bytes: &[u8], offset: usize, lower_needle: &[u8]) -> bool {
+    if offset + lower_needle.len() > bytes.len() {
+        return false;
+    }
+    bytes[offset..offset + lower_needle.len()]
+        .iter()
+        .zip(lower_needle.iter())
+        .all(|(&h, &n)| h.to_ascii_lowercase() == n)
+}
+
+/// Redact `Bearer ...`, `sk-...`, and `api_key=...` tokens before writing diagnostic logs.
+/// Returns `Cow::Borrowed` with zero allocations when no sensitive marker is present.
+pub fn redact_sensitive_text(input: &str) -> Cow<'_, str> {
+    let bytes = input.as_bytes();
+    let mut i = 0;
+    let mut first_hit = None;
+    while i < bytes.len() {
+        let b = bytes[i].to_ascii_lowercase();
+        if (b == b'b' && matches_ascii_ignore_case(bytes, i, b"bearer "))
+            || (b == b's' && matches_ascii_ignore_case(bytes, i, b"sk-"))
+            || (b == b'a' && matches_ascii_ignore_case(bytes, i, b"api_key="))
+        {
+            first_hit = Some(i);
+            break;
+        }
+        i += 1;
+    }
+    let Some(start) = first_hit else {
+        return Cow::Borrowed(input);
+    };
+
+    let mut out = String::with_capacity(input.len());
+    out.push_str(&input[..start]);
+    i = start;
+    while i < bytes.len() {
+        let b = bytes[i].to_ascii_lowercase();
+        if b == b'b' && matches_ascii_ignore_case(bytes, i, b"bearer ") {
+            out.push_str(&input[i..i + 7]);
+            i += 7;
+            let val_start = i;
+            while i < bytes.len() && is_secret_token_byte(bytes[i]) {
+                i += 1;
+            }
+            if i > val_start {
+                out.push_str("[REDACTED]");
+            }
+        } else if b == b's' && matches_ascii_ignore_case(bytes, i, b"sk-") {
+            i += 3;
+            while i < bytes.len() && is_secret_token_byte(bytes[i]) {
+                i += 1;
+            }
+            out.push_str("sk-[REDACTED]");
+        } else if b == b'a' && matches_ascii_ignore_case(bytes, i, b"api_key=") {
+            out.push_str(&input[i..i + 8]);
+            i += 8;
+            let val_start = i;
+            while i < bytes.len() && is_secret_token_byte(bytes[i]) {
+                i += 1;
+            }
+            if i > val_start {
+                out.push_str("[REDACTED]");
+            }
+        } else {
+            let chunk_start = i;
+            i += 1;
+            while i < bytes.len() {
+                if matches!(bytes[i], b'b' | b'B' | b's' | b'S' | b'a' | b'A') {
+                    break;
+                }
+                i += 1;
+            }
+            out.push_str(&input[chunk_start..i]);
+        }
+    }
+    Cow::Owned(out)
+}
 
 /// Mask an API key for display and logs: keeps a short prefix and suffix of
 /// long keys and hides short keys completely.
@@ -32,6 +137,12 @@ pub struct Account {
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub last_used: Option<DateTime<Utc>>,
+}
+
+impl Drop for Account {
+    fn drop(&mut self) {
+        wipe_string(&mut self.api_key);
+    }
 }
 
 // Manual Debug so an account can never put its API key into a log line.
@@ -284,7 +395,7 @@ pub struct AppConfig {
 }
 
 /// Routing decision. The credentials travel with the decision inside the
-/// backend but are never serialized or printed.
+/// backend, are never serialized or printed, and are wiped from memory on drop.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RoutingDecision {
     pub account_id: AccountId,
@@ -296,6 +407,12 @@ pub struct RoutingDecision {
     pub api_key: String,
     #[serde(skip)]
     pub org_id: Option<String>,
+}
+
+impl Drop for RoutingDecision {
+    fn drop(&mut self) {
+        wipe_string(&mut self.api_key);
+    }
 }
 
 impl std::fmt::Debug for RoutingDecision {
@@ -359,6 +476,31 @@ mod tests {
 
     fn account() -> Account {
         Account::new("test".to_string(), "sk-test-0123456789abcdef".to_string())
+    }
+
+    #[test]
+    fn wipe_bytes_and_string_zero_memory() {
+        let mut raw = [0xAAu8; 32];
+        wipe_bytes(&mut raw);
+        assert_eq!(raw, [0u8; 32]);
+
+        let mut secret = "sk-live-secret-123456".to_string();
+        wipe_string(&mut secret);
+        assert!(secret.is_empty());
+    }
+
+    #[test]
+    fn redact_sensitive_text_is_zero_copy_when_clean_and_masks_tokens() {
+        let clean = "upstream timeout connecting to api.openai.com";
+        assert!(matches!(redact_sensitive_text(clean), Cow::Borrowed(_)));
+        assert_eq!(
+            redact_sensitive_text("Authorization: Bearer sk-abc123_XYZ failed for api_key=tok_999"),
+            "Authorization: Bearer [REDACTED] failed for api_key=[REDACTED]"
+        );
+        assert_eq!(
+            redact_sensitive_text("bad key sk-proj-0123456789 rejected"),
+            "bad key sk-[REDACTED] rejected"
+        );
     }
 
     #[test]

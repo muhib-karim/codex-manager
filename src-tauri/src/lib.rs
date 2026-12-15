@@ -9,7 +9,6 @@ pub mod storage;
 mod tray;
 pub mod usage;
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use tauri::Manager;
@@ -68,12 +67,9 @@ pub fn run() {
             let accounts = store
                 .load_accounts()
                 .map_err(|e| format!("Failed to load accounts: {e:#}"))?;
-            let mut usage_map = HashMap::new();
-            for account in &accounts {
-                if let Ok(Some(usage)) = store.load_latest_usage(account.id) {
-                    usage_map.insert(account.id, usage);
-                }
-            }
+            let usage_map = store
+                .load_all_latest_usage()
+                .map_err(|e| format!("Failed to load usage snapshots: {e:#}"))?;
 
             // Routing engine with the saved strategy
             let app_config = config::load_config(&handle).map_err(|e| format!("{e:#}"))?;

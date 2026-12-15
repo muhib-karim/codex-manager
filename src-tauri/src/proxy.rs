@@ -1,3 +1,4 @@
+use std::fmt;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -9,11 +10,13 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tracing::{debug, info, warn};
 
-use crate::models::{ProxyServerConfig, ProxyStatus, RequestContext};
+use crate::models::{redact_sensitive_text, ProxyServerConfig, ProxyStatus, RequestContext};
 use crate::routing::{is_account_failure, RoutingEngine};
 
 /// Largest request body the proxy accepts (64 MiB).
@@ -43,9 +46,14 @@ pub struct ProxyState {
 
 impl ProxyState {
     pub fn new(routing_engine: Arc<RoutingEngine>, config: ProxyServerConfig) -> Self {
-        // No overall timeout: streamed completions can run for minutes.
+        // Shared connection-pooled client with keep-alive and TCP_NODELAY;
+        // no overall timeout because streamed SSE completions can run for minutes.
         let http_client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(64)
+            .pool_idle_timeout(Duration::from_secs(90))
+            .tcp_keepalive(Duration::from_secs(60))
+            .tcp_nodelay(true)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
@@ -90,18 +98,44 @@ pub fn build_upstream_url(base_url: &str, path_and_query: &str) -> String {
         Some(without_version) if path_and_query.starts_with("/v1") => without_version,
         _ => base,
     };
-    format!("{base}{path_and_query}")
+    let mut url = String::with_capacity(base.len() + path_and_query.len());
+    url.push_str(base);
+    url.push_str(path_and_query);
+    url
 }
 
-/// Which upstream response headers are passed back to the client
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack.len() >= prefix.len()
+        && haystack.as_bytes()[..prefix.len()].eq_ignore_ascii_case(prefix.as_bytes())
+}
+
+/// Which upstream response headers are passed back to the client (zero-allocation match).
+#[inline]
 pub fn should_forward_response_header(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    name == "content-type"
-        || name == "cache-control"
-        || name == "retry-after"
-        || name == "x-request-id"
-        || name.starts_with("x-ratelimit-")
-        || name.starts_with("openai-")
+    name.eq_ignore_ascii_case("content-type")
+        || name.eq_ignore_ascii_case("cache-control")
+        || name.eq_ignore_ascii_case("retry-after")
+        || name.eq_ignore_ascii_case("x-request-id")
+        || starts_with_ignore_ascii_case(name, "x-ratelimit-")
+        || starts_with_ignore_ascii_case(name, "openai-")
+}
+
+/// Hash the first message content to a 16-character lowercase hex session ID
+/// without intermediate `format!` allocations.
+pub fn hash_session_content(content: &str) -> Option<String> {
+    if content.is_empty() {
+        return None;
+    }
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let digest = Sha256::digest(content.as_bytes());
+    let mut buf = [0u8; 16];
+    for (i, &byte) in digest.iter().take(8).enumerate() {
+        buf[i * 2] = HEX[(byte >> 4) as usize];
+        buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+    }
+    // SAFETY: `buf` contains exclusively ASCII hex bytes.
+    Some(String::from_utf8(buf.to_vec()).unwrap_or_default())
 }
 
 /// Derive a session id from the first message of a chat request, so the
@@ -110,15 +144,120 @@ pub fn should_forward_response_header(name: &str) -> bool {
 pub fn extract_session_id(body: &Value) -> Option<String> {
     let first_message = body.get("messages")?.as_array()?.first()?;
     let content = first_message.get("content")?.as_str()?;
-    if content.is_empty() {
-        return None;
+    hash_session_content(content)
+}
+
+/// Minimal routing metadata extracted from a JSON request body without
+/// building a full `serde_json::Value` DOM tree.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct RoutingHints {
+    pub model: String,
+    pub session_id: Option<String>,
+}
+
+struct FirstMessageContent(Option<String>);
+
+impl<'de> Deserialize<'de> for FirstMessageContent {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct MsgVisitor;
+        impl<'de> Visitor<'de> for MsgVisitor {
+            type Value = FirstMessageContent;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("message object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut content: Option<String> = None;
+                while let Some(key) = map.next_key::<&str>()? {
+                    if key == "content" && content.is_none() {
+                        // Only string content contributes to the session hash; ignore arrays/nulls
+                        content = map.next_value::<Option<String>>().ok().flatten();
+                    } else {
+                        let _ = map.next_value::<IgnoredAny>()?;
+                    }
+                }
+                Ok(FirstMessageContent(content))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(FirstMessageContent(None))
+            }
+        }
+        deserializer.deserialize_any(MsgVisitor)
     }
-    let digest = Sha256::digest(content.as_bytes());
-    let mut session = String::with_capacity(16);
-    for byte in digest.iter().take(8) {
-        session.push_str(&format!("{byte:02x}"));
+}
+
+struct FirstMessageFromSeq(Option<String>);
+
+impl<'de> Deserialize<'de> for FirstMessageFromSeq {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct SeqVisitor;
+        impl<'de> Visitor<'de> for SeqVisitor {
+            type Value = FirstMessageFromSeq;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("messages array")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                let first = seq.next_element::<FirstMessageContent>()?.and_then(|m| m.0);
+                // Skip all remaining messages without allocating them
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(FirstMessageFromSeq(first))
+            }
+        }
+        deserializer.deserialize_seq(SeqVisitor)
     }
-    Some(session)
+}
+
+struct RoutingHintsVisitor;
+
+impl<'de> Visitor<'de> for RoutingHintsVisitor {
+    type Value = RoutingHints;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("OpenAI API request JSON object")
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        let mut model: Option<String> = None;
+        let mut first_content: Option<String> = None;
+
+        while let Some(key) = map.next_key::<&str>()? {
+            match key {
+                "model" if model.is_none() => {
+                    model = map.next_value::<Option<String>>().ok().flatten();
+                }
+                "messages" if first_content.is_none() => {
+                    first_content = map
+                        .next_value::<FirstMessageFromSeq>()
+                        .ok()
+                        .and_then(|m| m.0);
+                }
+                _ => {
+                    let _ = map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+
+        let session_id = first_content.as_deref().and_then(hash_session_content);
+
+        Ok(RoutingHints {
+            model: model.unwrap_or_default(),
+            session_id,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for RoutingHints {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        deserializer.deserialize_map(RoutingHintsVisitor)
+    }
+}
+
+/// Extract `model` and `session_id` directly from raw request bytes without
+/// constructing an intermediate `serde_json::Value` DOM tree.
+pub fn extract_routing_hints(body_bytes: &[u8]) -> RoutingHints {
+    if body_bytes.is_empty() {
+        return RoutingHints::default();
+    }
+    serde_json::from_slice::<RoutingHints>(body_bytes).unwrap_or_default()
 }
 
 fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
@@ -151,7 +290,7 @@ async fn health_handler(State(state): State<ProxyState>) -> Json<Value> {
 /// Forward any other request to the upstream API with the credentials of
 /// the account chosen by the routing engine. Method, path, query string,
 /// body and content type are passed through unchanged; the upstream status
-/// and body are returned as they are, streamed.
+/// and body are returned as they are, streamed zero-copy.
 async fn proxy_handler(State(state): State<ProxyState>, request: Request) -> Response {
     if !is_authorized(request.headers(), &state.config.api_key) {
         warn!("Unauthorized request: invalid or missing proxy API key");
@@ -165,8 +304,8 @@ async fn proxy_handler(State(state): State<ProxyState>, request: Request) -> Res
 
     let (parts, body) = request.into_parts();
     let path_and_query = match parts.uri.path_and_query() {
-        Some(value) => value.as_str().to_string(),
-        None => parts.uri.path().to_string(),
+        Some(value) => value.as_str(),
+        None => parts.uri.path(),
     };
 
     let body_bytes = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
@@ -180,18 +319,11 @@ async fn proxy_handler(State(state): State<ProxyState>, request: Request) -> Res
         }
     };
 
-    // The body is only inspected to pick an account; it is forwarded as is.
-    let json_body: Option<Value> = serde_json::from_slice(&body_bytes).ok();
-    let model = json_body
-        .as_ref()
-        .and_then(|value| value.get("model"))
-        .and_then(|value| value.as_str())
-        .unwrap_or("")
-        .to_string();
-    let session_id = json_body.as_ref().and_then(extract_session_id);
+    // Streaming JSON peek extracts only `model` and `messages[0].content` without full DOM allocs.
+    let hints = extract_routing_hints(&body_bytes);
 
-    let mut ctx = RequestContext::new(model);
-    if let Some(session) = session_id {
+    let mut ctx = RequestContext::new(hints.model);
+    if let Some(session) = hints.session_id {
         ctx = ctx.with_session(session);
     }
 
@@ -221,7 +353,7 @@ async fn proxy_handler(State(state): State<ProxyState>, request: Request) -> Res
             );
         }
     };
-    let url = build_upstream_url(&state.config.openai_base_url, &path_and_query);
+    let url = build_upstream_url(&state.config.openai_base_url, path_and_query);
 
     let mut upstream = state
         .http_client
@@ -239,14 +371,19 @@ async fn proxy_handler(State(state): State<ProxyState>, request: Request) -> Res
             }
         }
     }
+    // Zero-copy pass-through of ref-counted `Bytes` (no `.to_vec()` clone).
     if !body_bytes.is_empty() {
-        upstream = upstream.body(body_bytes.to_vec());
+        upstream = upstream.body(body_bytes);
     }
 
     let upstream_response = match upstream.send().await {
         Ok(response) => response,
         Err(e) => {
-            warn!("Upstream request failed: {e}");
+            let err_msg = e.to_string();
+            warn!(
+                "Upstream request failed: {}",
+                redact_sensitive_text(&err_msg)
+            );
             state.routing_engine.report_error(decision.account_id, true);
             return error_response(
                 StatusCode::BAD_GATEWAY,
@@ -459,8 +596,6 @@ mod tests {
         addr
     }
 
-    /// Start a mock upstream and a proxy in front of it. Returns the proxy
-    /// and its base URL.
     async fn spawn_proxy() -> (ProxyServer, String) {
         let upstream = spawn_upstream().await;
         let engine = Arc::new(RoutingEngine::new(RoutingStrategy::RoundRobin));
@@ -482,8 +617,6 @@ mod tests {
         reqwest::Client::builder().no_proxy().build().unwrap()
     }
 
-    // Regression: every upstream call used to be a POST and the query
-    // string was dropped.
     #[tokio::test]
     async fn get_requests_stay_get_and_keep_their_query() {
         let (server, base) = spawn_proxy().await;
@@ -513,7 +646,8 @@ mod tests {
     #[tokio::test]
     async fn post_body_is_forwarded_and_credentials_are_swapped() {
         let (server, base) = spawn_proxy().await;
-        let payload = "{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
+        let payload =
+            "{\"model\":\"gpt-4o\",\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}";
         let response = client()
             .post(format!("{base}/v1/chat/completions"))
             .bearer_auth(PROXY_KEY)
@@ -528,9 +662,11 @@ mod tests {
         assert_eq!(echoed["method"].as_str(), Some("POST"));
         assert_eq!(echoed["body"].as_str(), Some(payload));
         assert_eq!(echoed["content_type"].as_str(), Some("application/json"));
-        // The upstream sees the account key, never the proxy key.
         let expected_auth = format!("Bearer {UPSTREAM_KEY}");
-        assert_eq!(echoed["authorization"].as_str(), Some(expected_auth.as_str()));
+        assert_eq!(
+            echoed["authorization"].as_str(),
+            Some(expected_auth.as_str())
+        );
         assert_eq!(echoed["organization"].as_str(), Some("org-test"));
         assert_eq!(server.status().request_count, 1);
         server.stop();
@@ -551,8 +687,6 @@ mod tests {
         server.stop();
     }
 
-    // Regression: success was always reported as 200 with a fixed content
-    // type, and upstream errors lost their headers.
     #[tokio::test]
     async fn upstream_status_and_headers_pass_through() {
         let (server, base) = spawn_proxy().await;
@@ -583,7 +717,6 @@ mod tests {
             .unwrap();
         assert_eq!(limited.status().as_u16(), 429);
         assert!(limited.headers().get("retry-after").is_some());
-        // Headers outside the allow-list are not passed back.
         assert!(limited.headers().get("set-cookie").is_none());
         server.stop();
     }
@@ -611,7 +744,6 @@ mod tests {
         server.stop();
     }
 
-    // Regression: /health used to sit behind the bearer check.
     #[tokio::test]
     async fn health_needs_no_key_and_everything_else_does() {
         let (server, base) = spawn_proxy().await;
@@ -639,7 +771,6 @@ mod tests {
         server.stop();
     }
 
-    // Regression: the proxy answered any origin with permissive CORS headers.
     #[tokio::test]
     async fn cross_origin_preflight_gets_no_cors_headers() {
         let (server, base) = spawn_proxy().await;
@@ -663,7 +794,6 @@ mod tests {
         server.stop();
     }
 
-    // Regression: 401/403/429 never counted against the account.
     #[tokio::test]
     async fn repeated_rate_limits_take_the_account_out_of_rotation() {
         let (server, base) = spawn_proxy().await;
@@ -707,14 +837,19 @@ mod tests {
         let mut headers = HeaderMap::new();
         assert!(!is_authorized(&headers, PROXY_KEY));
 
-        headers.insert(header::AUTHORIZATION, "Bearer proxy-test-key".parse().unwrap());
+        headers.insert(
+            header::AUTHORIZATION,
+            "Bearer proxy-test-key".parse().unwrap(),
+        );
         assert!(is_authorized(&headers, PROXY_KEY));
         assert!(!is_authorized(&headers, "proxy-test-kez"));
         assert!(!is_authorized(&headers, "proxy-test-key-longer"));
-        // An empty configured key never authorizes anything.
         assert!(!is_authorized(&headers, ""));
 
-        headers.insert(header::AUTHORIZATION, "Basic proxy-test-key".parse().unwrap());
+        headers.insert(
+            header::AUTHORIZATION,
+            "Basic proxy-test-key".parse().unwrap(),
+        );
         assert!(!is_authorized(&headers, PROXY_KEY));
     }
 
@@ -751,8 +886,12 @@ mod tests {
         assert!(should_forward_response_header("Content-Type"));
         assert!(should_forward_response_header("retry-after"));
         assert!(should_forward_response_header("x-request-id"));
-        assert!(should_forward_response_header("x-ratelimit-remaining-tokens"));
+        assert!(should_forward_response_header(
+            "x-ratelimit-remaining-tokens"
+        ));
+        assert!(should_forward_response_header("X-RateLimit-Reset-Requests"));
         assert!(should_forward_response_header("openai-processing-ms"));
+        assert!(should_forward_response_header("OpenAI-Organization"));
         assert!(!should_forward_response_header("set-cookie"));
         assert!(!should_forward_response_header("content-length"));
         assert!(!should_forward_response_header("transfer-encoding"));
@@ -774,13 +913,39 @@ mod tests {
         assert_eq!(first.len(), 16);
         assert!(first.chars().all(|c| c.is_ascii_hexdigit()));
 
+        let raw = serde_json::to_vec(&body).unwrap();
+        let hints = extract_routing_hints(&raw);
+        assert_eq!(hints.model, "gpt-4o");
+        assert_eq!(hints.session_id.as_deref(), Some(first.as_str()));
+
         let other = serde_json::json!({
             "messages": [{ "role": "system", "content": "Different prompt." }]
         });
         assert_ne!(extract_session_id(&other).unwrap(), first);
     }
 
-    // Regression: a request without messages used to get the session id "".
+    #[test]
+    fn streaming_routing_hints_matches_dom_extractor_and_skips_trailing_fields() {
+        let payload = serde_json::json!({
+            "temperature": 0.2,
+            "tools": [{"type": "function", "function": {"name": "big_tool", "parameters": {"type": "object"}}}],
+            "messages": [
+                { "role": "system", "content": "Prompt Alpha" },
+                { "role": "user", "content": "Very long user turn" }
+            ],
+            "model": "gpt-4o-mini",
+            "stream": true
+        });
+        let raw = serde_json::to_vec(&payload).unwrap();
+        let hints = extract_routing_hints(&raw);
+        assert_eq!(hints.model, "gpt-4o-mini");
+        assert_eq!(hints.session_id, extract_session_id(&payload));
+
+        // Non-JSON / empty payloads degrade gracefully without errors
+        assert_eq!(extract_routing_hints(b""), RoutingHints::default());
+        assert_eq!(extract_routing_hints(b"not-json"), RoutingHints::default());
+    }
+
     #[test]
     fn requests_without_a_first_message_have_no_session() {
         assert!(extract_session_id(&serde_json::json!({})).is_none());

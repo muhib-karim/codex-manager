@@ -7,14 +7,82 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use tauri::Manager;
 use tracing::info;
+use uuid::Uuid;
 
-use crate::models::{AppConfig, ProxyServerConfig, RoutingConfig};
+use crate::models::{wipe_bytes, AppConfig, ProxyServerConfig, RoutingConfig};
 
 /// Environment variable that overrides the generated master key.
 pub const MASTER_KEY_ENV: &str = "CODEX_MANAGER_MASTER_KEY";
 const MASTER_KEY_FILE: &str = "master.key";
 const CONFIG_FILE: &str = "config.json";
 const DB_FILE: &str = "accounts.db";
+
+#[cfg(unix)]
+fn set_owner_only_permissions(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .with_context(|| format!("Failed to set permissions on {}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn set_owner_only_permissions(_path: &Path, _mode: u32) -> Result<()> {
+    Ok(())
+}
+
+fn reject_symlink(path: &Path) -> Result<()> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            anyhow::bail!("Refusing to write through symlink at {}", path.display())
+        }
+        Ok(_) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err).context("Failed to inspect target file metadata"),
+    }
+}
+
+/// Atomically write a private file (0600 on Unix) via sibling temp file + `fsync` + rename,
+/// ensuring crashes never leave a truncated or world-readable config/secret file on disk.
+pub fn write_atomic_private_file(path: &Path, contents: &[u8]) -> Result<()> {
+    reject_symlink(path)?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent).context("Failed to ensure parent directory exists")?;
+
+    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
+    let tmp_path = parent.join(format!(
+        ".{file_name}.{}.{}.tmp",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
+
+    let write_result = (|| -> Result<()> {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&tmp_path)
+            .context("Failed to create temporary file")?;
+        file.write_all(contents)
+            .context("Failed to write temporary file")?;
+        file.sync_all().context("Failed to fsync temporary file")?;
+        drop(file);
+
+        set_owner_only_permissions(&tmp_path, 0o600)?;
+        fs::rename(&tmp_path, path).context("Failed to atomically replace target file")?;
+        Ok(())
+    })();
+
+    if write_result.is_err() {
+        let _ = fs::remove_file(&tmp_path);
+    }
+    write_result
+}
 
 /// Get the application data directory
 pub fn get_data_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf> {
@@ -23,6 +91,7 @@ pub fn get_data_dir(app_handle: &tauri::AppHandle) -> Result<PathBuf> {
         .app_data_dir()
         .map_err(|e| anyhow::anyhow!("Failed to get app data directory: {e}"))?;
     fs::create_dir_all(&path).context("Failed to create app data directory")?;
+    let _ = set_owner_only_permissions(&path, 0o700);
     Ok(path)
 }
 
@@ -49,11 +118,12 @@ pub fn read_config_file(path: &Path) -> Result<AppConfig> {
     Ok(config)
 }
 
-/// Write the configuration to a file
+/// Write the configuration atomically with owner-only permissions (0600 on Unix) and fsync.
 pub fn write_config_file(path: &Path, config: &AppConfig) -> Result<()> {
     let content =
         serde_json::to_string_pretty(config).context("Failed to serialize configuration")?;
-    fs::write(path, content).context("Failed to write configuration file")?;
+    write_atomic_private_file(path, content.as_bytes())
+        .context("Failed to write configuration file")?;
     Ok(())
 }
 
@@ -95,9 +165,10 @@ pub fn update_routing_config(
     save_config(app_handle, &config)
 }
 
-/// Create a file that only the current user can read (0600 on Unix).
+/// Create a file that only the current user can read (0600 on Unix) and fsync it.
 /// Fails if the file already exists.
 fn write_private_file(path: &Path, contents: &str) -> Result<()> {
+    reject_symlink(path)?;
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -110,6 +181,7 @@ fn write_private_file(path: &Path, contents: &str) -> Result<()> {
         .context("Failed to create master key file")?;
     file.write_all(contents.as_bytes())
         .context("Failed to write master key file")?;
+    file.sync_all().context("Failed to fsync master key file")?;
     Ok(())
 }
 
@@ -141,6 +213,7 @@ pub fn load_or_create_master_key(data_dir: &Path, env_value: Option<String>) -> 
     let mut bytes = [0u8; 32];
     OsRng.fill_bytes(&mut bytes);
     let key = BASE64.encode(bytes);
+    wipe_bytes(&mut bytes);
     write_private_file(&path, &key)?;
     info!("Generated a new master key file in the app data directory");
     Ok(key)
@@ -220,12 +293,22 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn master_key_file_is_private_to_the_user() {
+    fn master_key_and_config_files_are_private_to_the_user() {
         use std::os::unix::fs::PermissionsExt;
         let dir = TempDir::new();
         load_or_create_master_key(&dir.path, None).unwrap();
-        let metadata = fs::metadata(dir.path.join(MASTER_KEY_FILE)).unwrap();
-        assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+        let key_meta = fs::metadata(dir.path.join(MASTER_KEY_FILE)).unwrap();
+        assert_eq!(key_meta.permissions().mode() & 0o777, 0o600);
+
+        let cfg_path = dir.path.join(CONFIG_FILE);
+        write_config_file(&cfg_path, &AppConfig::default()).unwrap();
+        let cfg_meta = fs::metadata(&cfg_path).unwrap();
+        assert_eq!(cfg_meta.permissions().mode() & 0o777, 0o600);
+
+        // Symlink target must be refused
+        let link = dir.path.join("link.json");
+        std::os::unix::fs::symlink(&cfg_path, &link).unwrap();
+        assert!(write_config_file(&link, &AppConfig::default()).is_err());
     }
 
     #[test]

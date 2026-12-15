@@ -1,4 +1,5 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -53,35 +54,61 @@ impl AccountRouteState {
     }
 }
 
-/// Plain copy of the values a strategy needs to compare accounts.
-#[derive(Debug, Clone, Copy)]
-struct Candidate {
-    index: usize,
-    id: Uuid,
-    ratio: f64,
-    priority: i32,
+/// Contiguous per-account routing record keeping status, precomputed ratio,
+/// circuit breaker state, and LRU sequence inline to avoid HashMap lookups
+/// and heap allocations on every proxy request.
+struct AccountEntry {
+    status: AccountStatus,
+    utilization_ratio: f64,
+    route_state: AccountRouteState,
     last_selected: u64,
+}
+
+impl AccountEntry {
+    #[inline]
+    fn circuit_allows(&mut self, cooldown: Duration) -> bool {
+        match self.route_state.circuit {
+            CircuitState::Closed | CircuitState::HalfOpen => true,
+            CircuitState::Open { since } => {
+                if since.elapsed() >= cooldown {
+                    self.route_state.circuit = CircuitState::HalfOpen;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn is_circuit_open(&self) -> bool {
+        matches!(self.route_state.circuit, CircuitState::Open { .. })
+    }
 }
 
 struct Inner {
     strategy: RoutingStrategy,
-    accounts: Vec<AccountStatus>,
+    entries: Vec<AccountEntry>,
+    id_to_index: HashMap<Uuid, usize>,
     sessions: HashMap<String, Uuid>,
-    circuits: HashMap<Uuid, AccountRouteState>,
-    last_selected: HashMap<Uuid, u64>,
-    selection_counter: u64,
-    round_robin_next: usize,
+    /// True when every account is available, has empty model_scope, and has no open circuit.
+    /// Enables O(1) direct indexing on the RoundRobin hot path.
+    all_unrestricted_healthy: bool,
 }
 
 /// The routing engine decides which account serves a request.
 ///
-/// All state sits behind one mutex and every method is synchronous, so a
-/// lock is never held across an `.await`.
+/// Per-account routing state sits inline in a contiguous slice for zero-allocation
+/// account selection; round-robin and selection sequence counters are atomic; and
+/// every method is synchronous so no lock is ever held across an `.await`.
 pub struct RoutingEngine {
     inner: Mutex<Inner>,
     cooldown: Duration,
+    selection_counter: AtomicU64,
+    round_robin_next: AtomicUsize,
 }
 
+#[inline]
 fn supports_model(account: &Account, model: &str) -> bool {
     if model.is_empty() || account.model_scope.is_empty() {
         return true;
@@ -95,32 +122,6 @@ fn supports_model(account: &Account, model: &str) -> bool {
         })
 }
 
-/// Lowest utilization wins; ties go to the account selected longest ago.
-fn pick_least_utilized(candidates: &[Candidate]) -> Candidate {
-    let mut best = candidates[0];
-    for candidate in candidates.iter().skip(1) {
-        let lower = candidate.ratio < best.ratio - RATIO_EPSILON;
-        let tied = (candidate.ratio - best.ratio).abs() <= RATIO_EPSILON;
-        if lower || (tied && candidate.last_selected < best.last_selected) {
-            best = *candidate;
-        }
-    }
-    best
-}
-
-/// Highest priority wins; ties go to the account selected longest ago.
-fn pick_by_priority(candidates: &[Candidate]) -> Candidate {
-    let mut best = candidates[0];
-    for candidate in candidates.iter().skip(1) {
-        let higher = candidate.priority > best.priority;
-        let tied = candidate.priority == best.priority;
-        if higher || (tied && candidate.last_selected < best.last_selected) {
-            best = *candidate;
-        }
-    }
-    best
-}
-
 impl RoutingEngine {
     /// Create a new routing engine
     pub fn new(strategy: RoutingStrategy) -> Self {
@@ -132,14 +133,14 @@ impl RoutingEngine {
         Self {
             inner: Mutex::new(Inner {
                 strategy,
-                accounts: Vec::new(),
+                entries: Vec::new(),
+                id_to_index: HashMap::new(),
                 sessions: HashMap::new(),
-                circuits: HashMap::new(),
-                last_selected: HashMap::new(),
-                selection_counter: 0,
-                round_robin_next: 0,
+                all_unrestricted_healthy: false,
             }),
             cooldown,
+            selection_counter: AtomicU64::new(0),
+            round_robin_next: AtomicUsize::new(0),
         }
     }
 
@@ -148,6 +149,15 @@ impl RoutingEngine {
             Ok(guard) => guard,
             Err(poisoned) => poisoned.into_inner(),
         }
+    }
+
+    fn recompute_fast_path(inner: &mut Inner) {
+        inner.all_unrestricted_healthy = !inner.entries.is_empty()
+            && inner.entries.iter().all(|e| {
+                e.status.is_available
+                    && e.status.account.model_scope.is_empty()
+                    && !e.is_circuit_open()
+            });
     }
 
     /// Change the routing strategy for subsequent requests
@@ -162,15 +172,32 @@ impl RoutingEngine {
         inner.strategy
     }
 
-    /// Replace the account list and usage data
+    /// Replace the account list and usage data while preserving live circuit-breaker
+    /// and LRU timestamps for retained accounts in O(N) time.
     pub fn update_accounts(&self, accounts: Vec<Account>, usage_map: HashMap<Uuid, UsageSnapshot>) {
-        let mut statuses = Vec::with_capacity(accounts.len());
+        let mut inner = self.lock();
+
+        let mut old_state: HashMap<Uuid, (AccountRouteState, u64)> =
+            HashMap::with_capacity(inner.entries.len());
+        for entry in inner.entries.drain(..) {
+            old_state.insert(
+                entry.status.account.id,
+                (entry.route_state, entry.last_selected),
+            );
+        }
+
+        let mut entries = Vec::with_capacity(accounts.len());
+        let mut id_to_index = HashMap::with_capacity(accounts.len());
+        let mut known_ids = HashSet::with_capacity(accounts.len());
+
         for account in accounts {
-            let usage = match usage_map.get(&account.id) {
+            let id = account.id;
+            let usage = match usage_map.get(&id) {
                 Some(snapshot) => snapshot.clone(),
-                None => UsageSnapshot::new(account.id),
+                None => UsageSnapshot::new(id),
             };
             let over_limit = usage.is_over_limit(&account);
+            let utilization_ratio = usage.utilization_ratio(&account);
             let disable_reason = if !account.enabled {
                 Some("Account disabled".to_string())
             } else if over_limit {
@@ -178,129 +205,218 @@ impl RoutingEngine {
             } else {
                 None
             };
-            statuses.push(AccountStatus {
-                is_available: account.enabled && !over_limit,
-                account,
-                usage,
-                disable_reason,
+            let (route_state, last_selected) = old_state
+                .remove(&id)
+                .unwrap_or_else(|| (AccountRouteState::new(), 0));
+            let idx = entries.len();
+            id_to_index.insert(id, idx);
+            known_ids.insert(id);
+            entries.push(AccountEntry {
+                status: AccountStatus {
+                    is_available: account.enabled && !over_limit,
+                    account,
+                    usage,
+                    disable_reason,
+                },
+                utilization_ratio,
+                route_state,
+                last_selected,
             });
         }
 
-        let mut inner = self.lock();
-        let known: Vec<Uuid> = statuses.iter().map(|status| status.account.id).collect();
-        inner.circuits.retain(|id, _| known.contains(id));
-        inner.last_selected.retain(|id, _| known.contains(id));
-        inner.sessions.retain(|_, id| known.contains(id));
-        inner.accounts = statuses;
-        debug!("Updated {} accounts in routing engine", inner.accounts.len());
+        inner.sessions.retain(|_, id| known_ids.contains(id));
+        inner.entries = entries;
+        inner.id_to_index = id_to_index;
+        Self::recompute_fast_path(&mut inner);
+        debug!("Updated {} accounts in routing engine", inner.entries.len());
     }
 
-    /// Whether the circuit lets a request through. An open circuit whose
-    /// cool-down has passed moves to half-open so the account is probed.
-    fn circuit_allows(inner: &mut Inner, id: Uuid, cooldown: Duration) -> bool {
-        let state = match inner.circuits.get_mut(&id) {
-            Some(state) => state,
-            None => return true,
-        };
-        match state.circuit {
-            CircuitState::Closed | CircuitState::HalfOpen => true,
-            CircuitState::Open { since } => {
-                if since.elapsed() >= cooldown {
-                    state.circuit = CircuitState::HalfOpen;
-                    true
-                } else {
-                    false
+    #[inline]
+    fn pick_least_utilized_index(
+        entries: &mut [AccountEntry],
+        model: &str,
+        cooldown: Duration,
+    ) -> Option<usize> {
+        let mut best: Option<(usize, f64, u64)> = None;
+        for (idx, entry) in entries.iter_mut().enumerate() {
+            if !entry.status.is_available
+                || !supports_model(&entry.status.account, model)
+                || !entry.circuit_allows(cooldown)
+            {
+                continue;
+            }
+            let ratio = entry.utilization_ratio;
+            let last = entry.last_selected;
+            match best {
+                None => best = Some((idx, ratio, last)),
+                Some((_, best_ratio, best_last)) => {
+                    let lower = ratio < best_ratio - RATIO_EPSILON;
+                    let tied = (ratio - best_ratio).abs() <= RATIO_EPSILON;
+                    if lower || (tied && last < best_last) {
+                        best = Some((idx, ratio, last));
+                    }
                 }
             }
         }
+        best.map(|(idx, _, _)| idx)
     }
 
-    /// Resolve which account to use for a request
+    #[inline]
+    fn pick_by_priority_index(
+        entries: &mut [AccountEntry],
+        model: &str,
+        cooldown: Duration,
+    ) -> Option<usize> {
+        let mut best: Option<(usize, i32, u64)> = None;
+        for (idx, entry) in entries.iter_mut().enumerate() {
+            if !entry.status.is_available
+                || !supports_model(&entry.status.account, model)
+                || !entry.circuit_allows(cooldown)
+            {
+                continue;
+            }
+            let priority = entry.status.account.priority;
+            let last = entry.last_selected;
+            match best {
+                None => best = Some((idx, priority, last)),
+                Some((_, best_prio, best_last)) => {
+                    if priority > best_prio || (priority == best_prio && last < best_last) {
+                        best = Some((idx, priority, last));
+                    }
+                }
+            }
+        }
+        best.map(|(idx, _, _)| idx)
+    }
+
+    #[inline]
+    fn pick_round_robin_index(
+        entries: &mut [AccountEntry],
+        model: &str,
+        cooldown: Duration,
+        all_unrestricted_healthy: bool,
+        rr_counter: &AtomicUsize,
+    ) -> Option<(usize, usize)> {
+        let total = entries.len();
+        if total == 0 {
+            return None;
+        }
+        if all_unrestricted_healthy {
+            let ticket = rr_counter.fetch_add(1, Ordering::Relaxed);
+            let pos = ticket % total;
+            return Some((pos, pos));
+        }
+
+        let mut eligible_count = 0usize;
+        for entry in entries.iter_mut() {
+            if entry.status.is_available
+                && supports_model(&entry.status.account, model)
+                && entry.circuit_allows(cooldown)
+            {
+                eligible_count += 1;
+            }
+        }
+        if eligible_count == 0 {
+            return None;
+        }
+
+        let ticket = rr_counter.fetch_add(1, Ordering::Relaxed);
+        let target_pos = ticket % eligible_count;
+        let mut seen = 0usize;
+        for (idx, entry) in entries.iter().enumerate() {
+            if entry.status.is_available
+                && supports_model(&entry.status.account, model)
+                && !entry.is_circuit_open()
+            {
+                if seen == target_pos {
+                    return Some((idx, target_pos));
+                }
+                seen += 1;
+            }
+        }
+        None
+    }
+
+    /// Resolve which account to use for a request with zero intermediate Vec allocations.
     pub fn resolve_account(&self, ctx: &RequestContext) -> Result<RoutingDecision, String> {
         let mut guard = self.lock();
         let inner: &mut Inner = &mut guard;
+        let model = ctx.model.as_str();
+        let cooldown = self.cooldown;
 
-        // Pass 1: accounts that are enabled, within limits and in scope.
-        let mut eligible: Vec<Candidate> = Vec::new();
-        for (index, status) in inner.accounts.iter().enumerate() {
-            if !status.is_available || !supports_model(&status.account, &ctx.model) {
-                continue;
-            }
-            let id = status.account.id;
-            eligible.push(Candidate {
-                index,
-                id,
-                ratio: status.usage.utilization_ratio(&status.account),
-                priority: status.account.priority,
-                last_selected: inner.last_selected.get(&id).copied().unwrap_or(0),
-            });
-        }
-
-        // Pass 2: drop accounts whose circuit breaker is open.
-        let mut candidates: Vec<Candidate> = Vec::new();
-        for candidate in eligible {
-            if Self::circuit_allows(inner, candidate.id, self.cooldown) {
-                candidates.push(candidate);
-            }
-        }
-
-        if candidates.is_empty() {
-            if ctx.model.is_empty() {
-                return Err("No available accounts".to_string());
-            }
-            return Err(format!("No available accounts for model {}", ctx.model));
-        }
-
-        let session: Option<String> = ctx
-            .session_id
-            .clone()
-            .filter(|value| !value.is_empty());
-
-        let (selected, reason) = match inner.strategy {
+        let picked: Option<(usize, String)> = match inner.strategy {
             RoutingStrategy::LeastUtilized => {
-                (pick_least_utilized(&candidates), "least_utilized".to_string())
+                Self::pick_least_utilized_index(&mut inner.entries, model, cooldown)
+                    .map(|idx| (idx, "least_utilized".to_string()))
             }
-            RoutingStrategy::RoundRobin => {
-                let position = inner.round_robin_next % candidates.len();
-                inner.round_robin_next = inner.round_robin_next.wrapping_add(1);
-                (candidates[position], format!("round_robin:{position}"))
-            }
+            RoutingStrategy::RoundRobin => Self::pick_round_robin_index(
+                &mut inner.entries,
+                model,
+                cooldown,
+                inner.all_unrestricted_healthy,
+                &self.round_robin_next,
+            )
+            .map(|(idx, position)| (idx, format!("round_robin:{position}"))),
             RoutingStrategy::Priority => {
-                let picked = pick_by_priority(&candidates);
-                (picked, format!("priority:{}", picked.priority))
+                Self::pick_by_priority_index(&mut inner.entries, model, cooldown).map(|idx| {
+                    let prio = inner.entries[idx].status.account.priority;
+                    (idx, format!("priority:{prio}"))
+                })
             }
-            RoutingStrategy::Sticky => match session {
-                Some(session_id) => {
-                    let remembered = inner.sessions.get(&session_id).copied();
-                    let existing = remembered.and_then(|account_id| {
-                        candidates.iter().find(|c| c.id == account_id).copied()
-                    });
-                    match existing {
-                        Some(candidate) => (candidate, "sticky".to_string()),
-                        None => {
-                            let picked = pick_least_utilized(&candidates);
-                            if inner.sessions.len() >= MAX_SESSIONS {
-                                inner.sessions.clear();
+            RoutingStrategy::Sticky => {
+                let session = ctx.session_id.as_deref().filter(|value| !value.is_empty());
+                match session {
+                    Some(session_id) => {
+                        // O(1) sticky fast path: look up remembered account directly by index
+                        let sticky_idx = inner
+                            .sessions
+                            .get(session_id)
+                            .and_then(|account_id| inner.id_to_index.get(account_id).copied())
+                            .filter(|&idx| {
+                                let entry = &mut inner.entries[idx];
+                                entry.status.is_available
+                                    && supports_model(&entry.status.account, model)
+                                    && entry.circuit_allows(cooldown)
+                            });
+
+                        match sticky_idx {
+                            Some(idx) => Some((idx, "sticky".to_string())),
+                            None => {
+                                Self::pick_least_utilized_index(&mut inner.entries, model, cooldown)
+                                    .map(|idx| {
+                                        let picked_id = inner.entries[idx].status.account.id;
+                                        if inner.sessions.len() >= MAX_SESSIONS {
+                                            inner.sessions.clear();
+                                        }
+                                        inner.sessions.insert(session_id.to_string(), picked_id);
+                                        (idx, "sticky:new_session".to_string())
+                                    })
                             }
-                            inner.sessions.insert(session_id, picked.id);
-                            (picked, "sticky:new_session".to_string())
                         }
                     }
+                    None => Self::pick_least_utilized_index(&mut inner.entries, model, cooldown)
+                        .map(|idx| (idx, "sticky:no_session".to_string())),
                 }
-                None => (pick_least_utilized(&candidates), "sticky:no_session".to_string()),
-            },
+            }
         };
 
-        inner.selection_counter += 1;
-        let sequence = inner.selection_counter;
-        inner.last_selected.insert(selected.id, sequence);
+        let Some((selected_idx, reason)) = picked else {
+            if model.is_empty() {
+                return Err("No available accounts".to_string());
+            }
+            return Err(format!("No available accounts for model {model}"));
+        };
 
-        let status = &inner.accounts[selected.index];
+        let sequence = self.selection_counter.fetch_add(1, Ordering::Relaxed) + 1;
+        let entry = &mut inner.entries[selected_idx];
+        entry.last_selected = sequence;
+
+        let status = &entry.status;
         Ok(RoutingDecision {
             account_id: status.account.id,
             account_label: status.account.label.clone(),
             reason,
-            utilization_ratio: selected.ratio,
+            utilization_ratio: entry.utilization_ratio,
             remaining_budget: status.usage.remaining_budget,
             api_key: status.account.api_key.clone(),
             org_id: status.account.org_id.clone(),
@@ -310,7 +426,10 @@ impl RoutingEngine {
     /// Report a successful upstream call: closes the circuit
     pub fn report_success(&self, account_id: Uuid) {
         let mut inner = self.lock();
-        inner.circuits.insert(account_id, AccountRouteState::new());
+        if let Some(&idx) = inner.id_to_index.get(&account_id) {
+            inner.entries[idx].route_state = AccountRouteState::new();
+            Self::recompute_fast_path(&mut inner);
+        }
     }
 
     /// Report a failed upstream call. `account_failure` says whether the
@@ -320,10 +439,10 @@ impl RoutingEngine {
             return;
         }
         let mut inner = self.lock();
-        let state = inner
-            .circuits
-            .entry(account_id)
-            .or_insert_with(AccountRouteState::new);
+        let Some(&idx) = inner.id_to_index.get(&account_id) else {
+            return;
+        };
+        let state = &mut inner.entries[idx].route_state;
         state.consecutive_errors += 1;
 
         let probing = matches!(state.circuit, CircuitState::HalfOpen);
@@ -335,14 +454,8 @@ impl RoutingEngine {
             state.circuit = CircuitState::Open {
                 since: Instant::now(),
             };
+            inner.all_unrestricted_healthy = false;
         }
-    }
-
-    fn is_circuit_open(inner: &Inner, id: Uuid) -> bool {
-        inner
-            .circuits
-            .get(&id)
-            .is_some_and(|state| matches!(state.circuit, CircuitState::Open { .. }))
     }
 
     /// Current routing statistics
@@ -350,17 +463,17 @@ impl RoutingEngine {
         let inner = self.lock();
         let mut available = 0;
         let mut open_circuits = 0;
-        for status in inner.accounts.iter() {
-            let open = Self::is_circuit_open(&inner, status.account.id);
+        for entry in inner.entries.iter() {
+            let open = entry.is_circuit_open();
             if open {
                 open_circuits += 1;
             }
-            if status.is_available && !open {
+            if entry.status.is_available && !open {
                 available += 1;
             }
         }
         RoutingStats {
-            total_accounts: inner.accounts.len(),
+            total_accounts: inner.entries.len(),
             available_accounts: available,
             strategy: inner.strategy,
             open_circuits,
@@ -377,10 +490,10 @@ impl RoutingEngine {
     /// Account statuses with the live circuit-breaker state applied
     pub fn account_statuses(&self) -> Vec<AccountStatus> {
         let inner = self.lock();
-        let mut statuses = Vec::with_capacity(inner.accounts.len());
-        for status in inner.accounts.iter() {
-            let mut copy = status.clone();
-            if copy.is_available && Self::is_circuit_open(&inner, status.account.id) {
+        let mut statuses = Vec::with_capacity(inner.entries.len());
+        for entry in inner.entries.iter() {
+            let mut copy = entry.status.clone();
+            if copy.is_available && entry.is_circuit_open() {
                 copy.is_available = false;
                 copy.disable_reason = Some("Circuit breaker open".to_string());
             }

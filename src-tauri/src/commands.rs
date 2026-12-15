@@ -4,7 +4,7 @@
 //! Accounts returned to the UI are redacted (`Account::redacted`): the API
 //! key is masked. `export_accounts` is the only command that returns keys.
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
 use tauri::State;
 use tracing::info;
@@ -17,7 +17,6 @@ use crate::models::{
     UpdateAccountRequest, UsageRefreshResult, UsageSnapshot, ValidationResult,
 };
 use crate::proxy::ProxyServer;
-use crate::usage::OpenAIClient;
 use crate::AppState;
 
 // ============================================================================
@@ -89,16 +88,15 @@ pub fn apply_update(account: &mut Account, request: UpdateAccountRequest) {
 /// key and entries whose key already exists are dropped, and every kept
 /// entry gets a fresh id and timestamps.
 pub fn prepare_import(existing_keys: &[String], accounts: Vec<Account>) -> Vec<Account> {
-    let mut seen: Vec<String> = existing_keys.to_vec();
-    let mut prepared = Vec::new();
+    let mut seen: HashSet<String> = existing_keys.iter().cloned().collect();
+    let mut prepared = Vec::with_capacity(accounts.len());
     for mut account in accounts {
         if validate_new_account(&account.label, &account.api_key).is_err() {
             continue;
         }
-        if seen.contains(&account.api_key) {
+        if !seen.insert(account.api_key.clone()) {
             continue;
         }
-        seen.push(account.api_key.clone());
 
         let now = chrono::Utc::now();
         account.id = Uuid::new_v4();
@@ -113,14 +111,10 @@ pub fn prepare_import(existing_keys: &[String], accounts: Vec<Account>) -> Vec<A
 /// Reload accounts and usage from the store into the routing engine
 fn refresh_routing_engine(state: &AppState) -> Result<(), String> {
     let accounts = state.store.load_accounts().map_err(|e| e.to_string())?;
-
-    let mut usage_map = HashMap::new();
-    for account in &accounts {
-        if let Ok(Some(usage)) = state.store.load_latest_usage(account.id) {
-            usage_map.insert(account.id, usage);
-        }
-    }
-
+    let usage_map = state
+        .store
+        .load_all_latest_usage()
+        .map_err(|e| e.to_string())?;
     state.routing_engine.update_accounts(accounts, usage_map);
     Ok(())
 }
@@ -257,8 +251,8 @@ pub async fn refresh_all_usage(
     state: State<'_, AppState>,
 ) -> Result<Vec<UsageRefreshResult>, String> {
     let accounts = state.store.load_accounts().map_err(|e| e.to_string())?;
-    let client = OpenAIClient::new();
-    let mut results = Vec::new();
+    let client = state.usage_poller.client();
+    let mut results = Vec::with_capacity(accounts.len());
 
     for account in accounts {
         let result = match client.fetch_usage(&account).await {
@@ -299,9 +293,9 @@ pub async fn refresh_account_usage(
         .map_err(|e| format!("Failed to load account: {e}"))?
         .ok_or_else(|| "Account not found".to_string())?;
 
-    let client = OpenAIClient::new();
-    let usage = client
-        .fetch_usage(&account)
+    let usage = state
+        .usage_poller
+        .poll_account(&account)
         .await
         .map_err(|e| e.to_string())?;
 
@@ -450,11 +444,13 @@ pub async fn import_accounts(
 /// Validate an API key without saving it
 #[tauri::command]
 pub async fn validate_api_key(
+    state: State<'_, AppState>,
     api_key: String,
     org_id: Option<String>,
 ) -> Result<ValidationResult, String> {
-    let client = OpenAIClient::new();
-    client
+    state
+        .usage_poller
+        .client()
         .validate_key(&api_key, org_id.as_deref())
         .await
         .map_err(|e| e.to_string())
