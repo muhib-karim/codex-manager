@@ -63,7 +63,7 @@ priority, and skips accounts that are disabled, over their limit or failing.
 | React UI (`src/`) | Works in the browser and is linted, type-checked, unit-tested and built in CI. |
 | Rust backend (`src-tauri/`) | **Work in progress.** Checked, linted (clippy) and unit-tested by the `rust` CI job; the CI badge above shows the current result. It is not compiled on developer machines as part of this project's workflow, and no packaged build has been run end to end. |
 | UI to backend wiring | **Not done.** The UI never calls the backend: accounts live in memory (lost on reload) and settings in `localStorage`. From the UI there is no encrypted storage, no usage refresh and no proxy start/stop yet. |
-| Releases | No release has been built. `release.yml` is ready but untested. |
+| Releases | Tag `v0.3.0` created an empty draft release (`release.yml` at `v0.3.0` lacked `npm ci` and `publish-release`). `release.yml` on `main` is updated to build, reuse drafts cleanly, and publish on the next tag or manual dispatch. |
 
 See [Known limitations and roadmap](#known-limitations-and-roadmap) for what is deferred.
 

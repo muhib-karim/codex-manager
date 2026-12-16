@@ -61,12 +61,26 @@ jobs:
             exit 1
           fi
 
-      - name: Create draft release
+      - name: Create or reuse draft release
         id: create-release
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             const tag = process.env.RELEASE_TAG;
+            const releases = await github.paginate(github.rest.repos.listReleases, {
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              per_page: 100,
+            });
+            const existing = releases.find((r) => r.tag_name === tag);
+            if (existing) {
+              if (!existing.draft) {
+                core.setFailed(`Release for tag ${tag} is already published (id: ${existing.id}).`);
+                return;
+              }
+              core.info(`Reusing existing draft release id=${existing.id} for ${tag}`);
+              return existing.id;
+            }
             const { data } = await github.rest.repos.createRelease({
               owner: context.repo.owner,
               repo: context.repo.repo,
