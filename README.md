@@ -20,6 +20,10 @@
 
 [![CI](https://github.com/muhib-karim/codex-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/muhib-karim/codex-manager/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/muhib-karim/codex-manager)](LICENSE)
+[![Latest Release](https://img.shields.io/github/v/release/muhib-karim/codex-manager?style=for-the-badge&color=F6B13E&label=Release)](https://github.com/muhib-karim/codex-manager/releases/latest)
+[![GitHub Stars](https://img.shields.io/github/stars/muhib-karim/codex-manager?style=for-the-badge&color=FBBF24&label=Stars)](https://github.com/muhib-karim/codex-manager/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/muhib-karim/codex-manager?style=for-the-badge&color=38BDF8&label=Forks)](https://github.com/muhib-karim/codex-manager/network/members)
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E)](https://buymeacoffee.com/muhib.karim)
 
 </div>
 
@@ -280,4 +284,13 @@ say how you tested it.
 
 [MIT](LICENSE) © 2026 Muhib Al Karim
 
-If you find this useful, you can support it on [Ko-fi](https://ko-fi.com/ai_dev_2024).
+## Support
+
+<p align="center">
+  If <strong>Codex Manager</strong> saves you time, consider supporting ongoing development:
+</p>
+<p align="center">
+  <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me a Coffee" height="48">
+  </a>
+</p>

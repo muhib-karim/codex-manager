@@ -9,7 +9,7 @@ usage monitoring and a local OpenAI-compatible proxy. Built with Tauri v2 + Reac
 **Status**: work-in-progress prototype (see below)
 **License**: MIT
 **Repository**: https://github.com/muhib-karim/codex-manager
-**Support**: https://ko-fi.com/ai_dev_2024
+**Support**: https://buymeacoffee.com/muhib.karim
 
 ### Current state (read this first)
 
@@ -297,7 +297,7 @@ curl http://localhost:8080/v1/chat/completions \
 - [README.md](README.md), [docs/BUILD.md](docs/BUILD.md), [docs/API.md](docs/API.md), [CHANGELOG.md](CHANGELOG.md)
 - [Tauri v2 docs](https://v2.tauri.app/), [React docs](https://react.dev), [Rust Book](https://doc.rust-lang.org/book/), [Tailwind CSS](https://tailwindcss.com)
 - Issues: https://github.com/muhib-karim/codex-manager/issues
-- Ko-fi: https://ko-fi.com/ai_dev_2024
+- Buy Me a Coffee: https://buymeacoffee.com/muhib.karim
 
 ---
 
