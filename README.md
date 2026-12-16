@@ -20,6 +20,7 @@
 
 [![CI](https://github.com/muhib-karim/codex-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/muhib-karim/codex-manager/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/github/license/muhib-karim/codex-manager)](LICENSE)
+[![Total Downloads](https://img.shields.io/github/downloads/muhib-karim/codex-manager/total?style=for-the-badge&color=22C55E&label=Total%20Downloads)](https://github.com/muhib-karim/codex-manager/releases)
 [![Latest Release](https://img.shields.io/github/v/release/muhib-karim/codex-manager?style=for-the-badge&color=F6B13E&label=Release)](https://github.com/muhib-karim/codex-manager/releases/latest)
 [![GitHub Stars](https://img.shields.io/github/stars/muhib-karim/codex-manager?style=for-the-badge&color=FBBF24&label=Stars)](https://github.com/muhib-karim/codex-manager/stargazers)
 [![GitHub Forks](https://img.shields.io/github/forks/muhib-karim/codex-manager?style=for-the-badge&color=38BDF8&label=Forks)](https://github.com/muhib-karim/codex-manager/network/members)
