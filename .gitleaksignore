@@ -1,0 +1,3 @@
+# Strictly scoped gitleaks ignore for the historical synthetic unit-test dummy key
+# refactored to dynamic construction in HEAD (src-tauri/src/models.rs).
+d50f49e82addb7f920287b2dc46532cb9c8cc4c3:src-tauri/src/models.rs:generic-api-key:487

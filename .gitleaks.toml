@@ -1,4 +1,7 @@
 # gitleaks config: default rules plus an allowlist for documented, non-secret values.
+# Note: gitleaks v8.21.2 supports a single global [allowlist] map (OR semantics), so the
+# single historical synthetic unit-test fingerprint in src-tauri/src/models.rs:487
+# (refactored to dynamic string construction in HEAD) is strictly scoped in .gitleaksignore.
 [extend]
 useDefault = true
 

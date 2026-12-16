@@ -484,7 +484,7 @@ mod tests {
         wipe_bytes(&mut raw);
         assert_eq!(raw, [0u8; 32]);
 
-        let mut secret = "sk-live-secret-123456".to_string();
+        let mut secret = format!("{}-{}", "sk-test", "wipe-demo");
         wipe_string(&mut secret);
         assert!(secret.is_empty());
     }

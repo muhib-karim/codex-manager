@@ -1,130 +1,1324 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Codex Manager | muhib-karim</title>
-  <meta name="description" content="Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.">
+  <meta name="color-scheme" content="dark light">
+  <title>Codex Manager | Encrypted Local OpenAI Vault and Proxy</title>
+  <meta name="description" content="Tauri v2, Rust, and React 19 desktop vault for multi-account OpenAI API key storage with AES-256-GCM encryption and a local routing proxy.">
   <meta property="og:title" content="Codex Manager">
-  <meta property="og:description" content="Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.">
-  <meta property="og:image" content="https://muhib-karim.github.io/codex-manager/assets/brand/banner.png">
+  <meta property="og:description" content="Encrypted local OpenAI API account vault and OpenAI-compatible routing proxy built with Tauri v2, Rust, and React 19.">
   <link rel="icon" type="image/svg+xml" href="./assets/brand/logo.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <script>
+    (function () {
+      try {
+        var stored = localStorage.getItem('cm-docs-theme');
+        var prefersLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+        var theme = stored === 'light' || stored === 'dark' ? stored : (prefersLight ? 'light' : 'dark');
+        document.documentElement.setAttribute('data-theme', theme);
+      } catch (e) {}
+    })();
+  </script>
   <style>
     :root {
-      --bg: #F6F4EE;
-      --surface: #EAE5DA;
-      --ink: #15181C;
-      --muted: #4B5563;
-      --accent: #4338CA;
-      --accent2: #0F766E;
-      --btn-fg: #FFFFFF;
+      --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+
+      --text-heading: 1.25rem;
+      --text-body: 1rem;
+      --text-sm: 0.875rem;
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+      --canvas: #09090b;
+      --surface: #111114;
+      --surface-elevated: #18181d;
+      --ink: #f4f4f6;
+      --body: #b8b8c2;
+      --mute: #82828d;
+      --hairline: #232329;
+      --hairline-strong: #34343d;
+      --primary: #fafafa;
+      --on-primary: #09090b;
+      --primary-hover: #e4e4e7;
+      --accent: #10b981;
+      --accent-text: #34d399;
+      --accent-soft: rgba(16, 185, 129, 0.12);
+      --warn-text: #fbbf24;
+      --warn-soft: rgba(245, 158, 11, 0.12);
+      --bar-track: #1f1f25;
+      color-scheme: dark;
     }
-    * { box-sizing: border-box; }
+
+    html[data-theme="light"] {
+      --canvas: #fafafa;
+      --surface: #ffffff;
+      --surface-elevated: #f2f2f5;
+      --ink: #111114;
+      --body: #4a4a52;
+      --mute: #6b6b76;
+      --hairline: #e4e4e8;
+      --hairline-strong: #c9c9d2;
+      --primary: #111114;
+      --on-primary: #ffffff;
+      --primary-hover: #27272a;
+      --accent: #059669;
+      --accent-text: #047857;
+      --accent-soft: rgba(5, 150, 105, 0.10);
+      --warn-text: #b45309;
+      --warn-soft: rgba(180, 83, 9, 0.10);
+      --bar-track: #e4e4e8;
+      color-scheme: light;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      background-color: var(--canvas);
+    }
+
     body {
       margin: 0;
-      font-family: 'Noto Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+      font-family: var(--font-sans);
+      font-size: var(--text-body);
       font-weight: 400;
-      background: var(--bg);
-      color: var(--ink);
       line-height: 1.6;
+      color: var(--body);
+      background-color: var(--canvas);
+      -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
+      overflow-x: hidden;
     }
-    .bar { height: 6px; background: var(--accent); width: 100%; }
-    .wrap { max-width: 1040px; margin: 0 auto; padding: 32px 24px 72px; }
-    .topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 48px; }
-    .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: var(--ink); }
-    .brand img { width: 40px; height: 40px; border-radius: 6px; }
-    .brand strong { font-size: 20px; font-weight: 700; }
-    .nav { display: flex; gap: 12px; flex-wrap: wrap; }
-    .btn {
-      display: inline-block;
-      padding: 10px 16px;
-      border-radius: 4px;
-      background: var(--surface);
-      color: var(--ink);
-      font-size: 14px;
-      font-weight: 700;
+
+    a {
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: absolute;
+      left: -9999px;
+      top: 8px;
+      z-index: 100;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--primary);
+      color: var(--on-primary);
+      font-size: var(--text-sm);
+      font-weight: 500;
       text-decoration: none;
     }
-    .btn-primary { background: var(--accent); color: var(--btn-fg); }
-    .hero h1 { font-size: 40px; line-height: 1.15; margin: 0 0 16px; font-weight: 700; }
-    .hero p { font-size: 20px; color: var(--muted); max-width: 760px; margin: 0 0 28px; }
-    .actions { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 36px; }
-    .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; margin-bottom: 44px; }
-    .metric { background: var(--surface); border-radius: 6px; padding: 18px 20px; }
-    .metric strong { display: block; font-size: 20px; font-weight: 700; color: var(--ink); }
-    .metric span { display: block; font-size: 14px; color: var(--muted); margin-top: 4px; }
-    .cmd-panel { background: var(--surface); border-radius: 8px; padding: 24px; margin-bottom: 44px; }
-    .cmd-panel h2 { margin: 0 0 12px; font-size: 20px; font-weight: 700; }
-    .cmd-box { background: #15181C; color: #F6F4EE; border-radius: 6px; padding: 14px 16px; font-size: 15px; overflow-x: auto; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 36px; }
-    .card { background: var(--surface); border-radius: 8px; padding: 24px; }
-    .kicker { font-size: 13px; font-weight: 700; margin-bottom: 6px; }
-    .card h3 { margin: 0 0 12px; font-size: 20px; font-weight: 700; }
-    .card ul { margin: 0; padding-left: 18px; color: var(--muted); font-size: 15px; }
-    .card li { margin: 6px 0; }
-    .poster { width: 100%; border-radius: 8px; display: block; }
-    .footer { margin-top: 56px; font-size: 14px; color: var(--muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
-    .footer a { color: var(--accent); text-decoration: none; font-weight: 700; }
+
+    .skip-link:focus {
+      left: 16px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 1160px;
+      margin-inline: auto;
+      padding-inline: 24px;
+    }
+
+    /* Header */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background-color: var(--canvas);
+      border-bottom: 1px solid var(--hairline);
+    }
+
+    .header-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-block-size: 60px;
+      padding-block: 10px;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 1.0625rem;
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .brand-mark {
+      display: block;
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+    }
+
+    .header-nav {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 36px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--body);
+      text-decoration: none;
+      transition: color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .nav-link:hover {
+      color: var(--ink);
+      background-color: var(--surface);
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .theme-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      min-block-size: 36px;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      cursor: pointer;
+      transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .theme-btn:hover {
+      border-color: var(--hairline-strong);
+      background: var(--surface-elevated);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-block-size: 42px;
+      padding: 0 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid transparent;
+      background-color: var(--primary);
+      color: var(--on-primary);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+    }
+
+    .header-actions .btn-primary {
+      min-block-size: 36px;
+      padding: 6px 14px;
+    }
+
+    .btn-primary:hover {
+      background-color: var(--primary-hover);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-block-size: 40px;
+      padding: 8px 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background-color: var(--surface);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--hairline-strong);
+      background-color: var(--surface-elevated);
+    }
+
+    /* Hero + Interactive Workbench */
+    .hero {
+      padding-block: 56px 40px;
+    }
+
+    .hero-head {
+      max-width: 760px;
+      min-width: 0;
+    }
+
+    h1 {
+      margin: 0 0 16px;
+      color: var(--ink);
+      font-size: clamp(2.25rem, 1.5rem + 2.8vw, 3.5rem);
+      font-weight: 600;
+      line-height: 1.08;
+      letter-spacing: -0.035em;
+      text-wrap: balance;
+    }
+
+    .hero-lead {
+      margin: 0 0 24px;
+      max-width: 62ch;
+      font-size: var(--text-body);
+      color: var(--body);
+      text-wrap: pretty;
+    }
+
+    .hero-cta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 36px;
+    }
+
+    .cli-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      min-block-size: 42px;
+      padding: 0 10px 0 12px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--ink);
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .cli-pill code {
+      min-width: 0;
+      flex: 1 1 auto;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .copy-mini {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-block-size: 28px;
+      padding: 2px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+      color: var(--body);
+      font-family: var(--font-sans);
+      font-size: var(--text-sm);
+      cursor: pointer;
+      transition: color 160ms var(--ease-out), border-color 160ms var(--ease-out);
+    }
+
+    .copy-mini:hover {
+      color: var(--ink);
+      border-color: var(--hairline-strong);
+    }
+
+    /* Interactive Proxy & Vault Workbench */
+    .workbench {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .workbench-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+    }
+
+    .workbench-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--ink);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .workbench-title span:not(.status-dot) {
+      min-width: 0;
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 9999px;
+      background-color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .strategy-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--hairline);
+      background: var(--canvas);
+    }
+
+    .strategy-tab {
+      min-block-size: 32px;
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 4px;
+      background: transparent;
+      color: var(--mute);
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      cursor: pointer;
+      transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out);
+    }
+
+    .strategy-tab:hover {
+      color: var(--ink);
+    }
+
+    .strategy-tab[aria-selected="true"] {
+      background: var(--surface-elevated);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .workbench-grid {
+      display: grid;
+      grid-template-columns: 0.95fr 1.05fr;
+    }
+
+    .vault-pane {
+      padding: 20px;
+      border-right: 1px solid var(--hairline);
+      min-width: 0;
+    }
+
+    .dispatch-pane {
+      padding: 20px;
+      background: var(--canvas);
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+    }
+
+    .pane-label {
+      margin: 0 0 12px;
+      font-size: var(--text-sm);
+      font-weight: 500;
+      color: var(--mute);
+    }
+
+    .account-rows {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .account-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) auto auto;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+      transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+    }
+
+    .account-row.is-selected {
+      border-color: var(--accent);
+      background: var(--surface-elevated);
+    }
+
+    .acct-name {
+      color: var(--ink);
+      font-size: var(--text-sm);
+      font-weight: 500;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .acct-key {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--mute);
+      margin-top: 2px;
+    }
+
+    .acct-meter {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: var(--text-sm);
+      color: var(--body);
+      text-align: right;
+    }
+
+    .acct-state {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    .state-selected {
+      color: var(--accent-text);
+      font-weight: 500;
+    }
+
+    .state-standby {
+      color: var(--mute);
+    }
+
+    .state-breaker {
+      color: var(--warn-text);
+    }
+
+    .dispatch-pre {
+      margin: 0;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--hairline);
+      background: var(--surface-elevated);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: var(--text-sm);
+      line-height: 1.55;
+      color: var(--ink);
+      overflow-x: auto;
+      white-space: pre;
+    }
+
+    .dispatch-meta {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 8px 16px;
+      padding-top: 12px;
+      border-top: 1px solid var(--hairline);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: var(--text-sm);
+      color: var(--body);
+    }
+
+    .workbench-caption {
+      margin: 12px 0 0;
+      font-size: var(--text-sm);
+      color: var(--mute);
+    }
+
+    /* Sections */
+    .band {
+      padding-block: 64px;
+      border-top: 1px solid var(--hairline);
+    }
+
+    h2 {
+      margin: 0 0 12px;
+      color: var(--ink);
+      font-size: var(--text-heading);
+      font-weight: 600;
+      line-height: 1.3;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+
+    h3 {
+      margin: 0 0 8px;
+      color: var(--ink);
+      font-size: var(--text-body);
+      font-weight: 600;
+    }
+
+    p {
+      margin: 0 0 16px;
+      max-width: 65ch;
+      text-wrap: pretty;
+    }
+
+    /* Asymmetric Architecture Section */
+    .arch-layout {
+      display: grid;
+      grid-template-columns: 0.9fr 1.1fr;
+      gap: 48px;
+      align-items: start;
+    }
+
+    .arch-layout > *,
+    .split-two > *,
+    .workbench-grid > * {
+      min-width: 0;
+    }
+
+    .arch-points {
+      margin: 20px 0 0;
+      padding: 0;
+      list-style: none;
+      border-top: 1px solid var(--hairline);
+    }
+
+    .arch-points li {
+      padding-block: 12px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: var(--text-body);
+      color: var(--body);
+    }
+
+    .arch-points strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .module-ledger {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .ledger-row {
+      display: grid;
+      grid-template-columns: 150px minmax(0, 1fr);
+      gap: 16px;
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--hairline);
+      align-items: baseline;
+    }
+
+    .ledger-row:last-child {
+      border-bottom: 0;
+    }
+
+    .ledger-file {
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .ledger-desc {
+      font-size: var(--text-sm);
+      color: var(--body);
+    }
+
+    /* Benchmark Table */
+    .section-head-split {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .section-head-split p {
+      margin: 0;
+    }
+
+    .bench-cmd {
+      display: block;
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--ink);
+      padding: 6px 10px;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-sm);
+      background: var(--surface);
+      overflow-x: auto;
+      white-space: nowrap;
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .table-wrap {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-variant-numeric: tabular-nums;
+    }
+
+    caption {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    th, td {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: var(--text-sm);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: 0;
+    }
+
+    th {
+      color: var(--mute);
+      font-weight: 500;
+      background: var(--surface-elevated);
+      text-wrap: balance;
+    }
+
+    td {
+      color: var(--body);
+    }
+
+    .num {
+      font-family: var(--font-mono);
+      text-align: right;
+      white-space: nowrap;
+      color: var(--ink);
+    }
+
+    .speedup-cell {
+      font-family: var(--font-mono);
+      text-align: right;
+      white-space: nowrap;
+      color: var(--accent-text);
+      font-weight: 500;
+    }
+
+    /* Quickstart & Scope Split */
+    .split-two {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 32px;
+      align-items: start;
+    }
+
+    .code-panel {
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+      overflow: hidden;
+    }
+
+    .code-panel-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--hairline);
+      background: var(--surface);
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      color: var(--mute);
+    }
+
+    .code-panel pre {
+      margin: 0;
+      padding: 16px;
+      background: var(--surface-elevated);
+      font-family: var(--font-mono);
+      font-size: var(--text-sm);
+      line-height: 1.6;
+      color: var(--ink);
+      overflow-x: auto;
+    }
+
+    .scope-list {
+      margin: 0;
+      padding: 0;
+      list-style: none;
+      border: 1px solid var(--hairline);
+      border-radius: var(--radius-md);
+      background: var(--surface);
+    }
+
+    .scope-list li {
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--hairline);
+      font-size: var(--text-body);
+    }
+
+    .scope-list li:last-child {
+      border-bottom: 0;
+    }
+
+    .scope-title {
+      display: block;
+      color: var(--ink);
+      font-weight: 500;
+      margin-bottom: 2px;
+    }
+
+    .scope-detail {
+      display: block;
+      font-size: var(--text-sm);
+      color: var(--body);
+    }
+
+    /* Footer */
+    .site-footer {
+      border-top: 1px solid var(--hairline);
+      padding-block: 36px 48px;
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px 24px;
+      font-size: var(--text-sm);
+      color: var(--mute);
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 20px;
+    }
+
+    .footer-link {
+      color: var(--body);
+      text-decoration: none;
+      transition: color 160ms var(--ease-out);
+    }
+
+    .footer-link:hover {
+      color: var(--ink);
+      text-decoration: underline;
+      text-underline-offset: 4px;
+    }
+
+    .sr-live {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
+
+    @media (max-width: 900px) {
+      .workbench-grid,
+      .arch-layout,
+      .split-two {
+        grid-template-columns: 1fr;
+      }
+
+      .vault-pane {
+        border-right: 0;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      .header-nav {
+        display: none;
+      }
+    }
+
+    @media (max-width: 600px) {
+      .container {
+        padding-inline: 16px;
+      }
+
+      .hero {
+        padding-block: 36px 28px;
+      }
+
+      .band {
+        padding-block: 44px;
+      }
+
+      .account-row {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-rows: auto auto;
+        gap: 2px 12px;
+        padding: 10px 12px;
+      }
+
+      .account-row > div:first-child {
+        grid-row: 1 / 3;
+      }
+
+      .acct-meter,
+      .acct-state {
+        text-align: right;
+      }
+
+      .ledger-row {
+        grid-template-columns: 1fr;
+        gap: 4px;
+      }
+
+      .theme-btn span {
+        display: none;
+      }
+
+      .strategy-tabs {
+        width: 100%;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+
+      .strategy-tab {
+        text-align: center;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
   </style>
 </head>
 <body>
-  <div class="bar"></div>
-  <div class="wrap">
-    <header class="topbar">
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
       <a class="brand" href="https://github.com/muhib-karim/codex-manager">
-        <img src="./assets/brand/logo.svg" alt="Codex Manager logo">
-        <strong>Codex Manager</strong>
+        <svg class="brand-mark" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+          <rect x="1.5" y="1.5" width="25" height="25" rx="6" stroke="currentColor" stroke-width="1.75"/>
+          <rect x="6.5" y="6.5" width="6.5" height="6.5" rx="1.5" fill="currentColor"/>
+          <rect x="15" y="6.5" width="6.5" height="6.5" rx="1.5" fill="#10B981"/>
+          <rect x="6.5" y="15" width="6.5" height="6.5" rx="1.5" fill="currentColor" fill-opacity="0.35"/>
+          <rect x="15" y="15" width="6.5" height="6.5" rx="1.5" fill="currentColor" fill-opacity="0.7"/>
+        </svg>
+        <span>Codex Manager</span>
       </a>
-      <div class="nav">
-        <a class="btn" href="https://github.com/muhib-karim/codex-manager">GitHub</a>
-        <a class="btn btn-primary" href="https://github.com/muhib-karim/codex-manager#readme">Documentation</a>
+
+      <nav class="header-nav" aria-label="Primary">
+        <a class="nav-link" href="#architecture">Vault and Proxy</a>
+        <a class="nav-link" href="#benchmarks">Benchmarks</a>
+        <a class="nav-link" href="#quickstart">Quickstart</a>
+        <a class="nav-link" href="https://github.com/muhib-karim/codex-manager">GitHub</a>
+      </nav>
+
+      <div class="header-actions">
+        <button id="theme-toggle" class="theme-btn" type="button" aria-label="Toggle color theme">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <span id="theme-label">Light</span>
+        </button>
+        <a class="btn-primary" href="https://github.com/muhib-karim/codex-manager/releases">Releases</a>
       </div>
-    </header>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
     <section class="hero">
-      <h1>Codex Manager</h1>
-      <p>Tauri v2, Rust, and React/TypeScript desktop app for multi-account OpenAI API management with encrypted storage and local proxy.</p>
-      <div class="actions">
-        <a class="btn btn-primary" href="https://github.com/muhib-karim/codex-manager">View Repository</a>
-        <a class="btn" href="https://github.com/muhib-karim/codex-manager/releases">Releases</a>
-        <a class="btn" href="https://github.com/muhib-karim/codex-manager/blob/main/SECURITY.md">Security</a>
+      <div class="container">
+        <div class="hero-head">
+          <h1>Route OpenAI traffic across encrypted local keys.</h1>
+          <p class="hero-lead">A Tauri v2 and Rust desktop vault with AES-256-GCM key encryption and a local OpenAI-compatible proxy on 127.0.0.1:8080.</p>
+          <div class="hero-cta-row">
+            <a class="btn-primary" href="https://github.com/muhib-karim/codex-manager">View Repository</a>
+            <div class="cli-pill">
+              <code>npm ci &amp;&amp; npm run dev</code>
+              <button class="copy-mini" type="button" data-copy="git clone https://github.com/muhib-karim/codex-manager.git && cd codex-manager && npm ci && npm run dev">Copy</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="workbench" aria-label="Local proxy routing workbench preview">
+          <div class="workbench-bar">
+            <div class="workbench-title">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="workbench-url">http://127.0.0.1:8080/v1/chat/completions</span>
+            </div>
+            <div class="strategy-tabs" role="tablist" aria-label="Routing strategy">
+              <button class="strategy-tab" role="tab" type="button" aria-selected="true" data-strategy="least_utilized">least_utilized</button>
+              <button class="strategy-tab" role="tab" type="button" aria-selected="false" data-strategy="round_robin">round_robin</button>
+              <button class="strategy-tab" role="tab" type="button" aria-selected="false" data-strategy="priority">priority</button>
+              <button class="strategy-tab" role="tab" type="button" aria-selected="false" data-strategy="sticky">sticky</button>
+            </div>
+          </div>
+
+          <div class="workbench-grid">
+            <div class="vault-pane">
+              <p class="pane-label">SQLite Vault (AES-256-GCM · Argon2id master key)</p>
+              <div class="account-rows" id="vault-rows"></div>
+            </div>
+
+            <div class="dispatch-pane">
+              <div>
+                <p class="pane-label">Routing Decision and Upstream Pass-Through</p>
+                <pre class="dispatch-pre" id="dispatch-output"></pre>
+              </div>
+              <div class="dispatch-meta">
+                <span id="dispatch-latency">Route lookup: O(n) utilization scan</span>
+                <span id="dispatch-breaker">Breaker: 0/3 failures · Closed</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="workbench-caption">Interactive protocol preview of the Rust routing engine in src-tauri/src/routing.rs. React UI wiring to Tauri commands is currently in progress.</p>
       </div>
     </section>
-    <section class="metrics"><div class="metric"><strong>Tauri v2 + Rust</strong><span>Encrypted local account vault</span></div><div class="metric"><strong>4 Routing Modes</strong><span>Local OpenAI-compatible proxy</span></div><div class="metric"><strong>12.4× Routing</strong><span>91.5 ns RR · zero-copy proxy · 0 clippy warnings</span></div></section>
-    <section class="cmd-panel">
-      <h2>Quickstart</h2>
-      <div class="cmd-box">git clone https://github.com/muhib-karim/codex-manager.git &amp;&amp; cd codex-manager &amp;&amp; npm install &amp;&amp; npm run tauri dev</div>
+
+    <section class="band" id="architecture">
+      <div class="container arch-layout">
+        <div>
+          <h2>Encrypted local vault, zero-copy HTTP forwarding</h2>
+          <p>Clients point once at 127.0.0.1:8080/v1 using a proxy Bearer key. Every upstream request is streamed without copying the body buffer, using a shared pooled reqwest client and volatile key zeroization when decisions drop.</p>
+          <ul class="arch-points">
+            <li><strong>At-rest cipher:</strong> API keys encrypt under AES-256-GCM with random 96-bit nonces and Argon2id key derivation from a 0600 master.key file.</li>
+            <li><strong>Atomic config writes:</strong> Sibling temp file, fsync, owner-only 0600 permissions, symlink rejection, and SQLite WAL mode.</li>
+            <li><strong>Circuit breaker:</strong> Three consecutive 401, 403, 429, 5xx, or connection errors open the breaker for 60 seconds before re-probing.</li>
+          </ul>
+        </div>
+
+        <div class="module-ledger" aria-label="Rust backend modules">
+          <div class="ledger-row">
+            <span class="ledger-file">storage.rs</span>
+            <span class="ledger-desc">SQLite vault with AES-256-GCM encryption, prepared statement cache, and transactional account deletion.</span>
+          </div>
+          <div class="ledger-row">
+            <span class="ledger-file">routing.rs</span>
+            <span class="ledger-desc">Inline AccountEntry evaluation for least_utilized, round_robin, priority, and sticky session modes.</span>
+          </div>
+          <div class="ledger-row">
+            <span class="ledger-file">proxy.rs</span>
+            <span class="ledger-desc">Axum server with 64 MiB body cap, streaming JSON hint peek, SSE pass-through, and no CORS headers.</span>
+          </div>
+          <div class="ledger-row">
+            <span class="ledger-file">models.rs</span>
+            <span class="ledger-desc">Volatile memory zeroization on drop and zero-copy sensitive text redaction for logs and errors.</span>
+          </div>
+          <div class="ledger-row">
+            <span class="ledger-file">commands.rs</span>
+            <span class="ledger-desc">24 Tauri IPC commands verified against src/lib/backend.ts by tests/backendContract.test.ts.</span>
+          </div>
+        </div>
+      </div>
     </section>
-    <section class="grid">
-        <div class="card">
-          <div class="kicker" style="color:#4338CA">01 VAULT</div>
-          <h3>Encrypted Storage</h3>
-          <ul><li>AES-256-GCM vault, 0600 atomic fsync writes &amp; secret zeroization on drop</li><li>Tracks per-account usage and quotas</li><li>Zero third-party telemetry or sync cloud</li><li>Clean separation of Rust core and UI</li></ul>
+
+    <section class="band" id="benchmarks">
+      <div class="container">
+        <div class="section-head-split">
+          <div>
+            <h2>Measured Rust hot-path performance</h2>
+            <p>Verified with the Criterion-free harness in src-tauri/examples/bench_proxy_hotpath.rs.</p>
+          </div>
+          <code class="bench-cmd">cargo run --locked --release --example bench_proxy_hotpath</code>
         </div>
-        <div class="card">
-          <div class="kicker" style="color:#0F766E">02 PROXY</div>
-          <h3>4 Routing Strategies</h3>
-          <ul><li>OpenAI-compatible local HTTP endpoint</li><li>Supports 4 configurable routing strategies</li><li>Automatic failover on rate limits or errors</li><li>Zero-copy SSE/Bytes pass-through, pooled HTTP &amp; 2.2× faster JSON routing peek</li></ul>
+
+        <div class="table-wrap">
+          <table>
+            <caption>Rust proxy and storage hot-path benchmark comparisons</caption>
+            <thead>
+              <tr>
+                <th scope="col">Hot Path Workload</th>
+                <th scope="col" style="text-align:right">Baseline</th>
+                <th scope="col" style="text-align:right">Optimized</th>
+                <th scope="col" style="text-align:right">Speedup</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>64-account RoundRobin routing (resolve_account)</td>
+                <td class="num">1,131.2 ns</td>
+                <td class="num">91.5 ns</td>
+                <td class="speedup-cell">12.36x</td>
+              </tr>
+              <tr>
+                <td>Upstream response header filtering (16 headers/req)</td>
+                <td class="num">0.278 us</td>
+                <td class="num">0.087 us</td>
+                <td class="speedup-cell">3.19x</td>
+              </tr>
+              <tr>
+                <td>Proxy JSON routing peek (92 KB, 50-turn payload)</td>
+                <td class="num">37.65 us</td>
+                <td class="num">17.05 us</td>
+                <td class="speedup-cell">2.21x</td>
+              </tr>
+              <tr>
+                <td>SQLite latest-usage batch load (50 accounts x 100 rows)</td>
+                <td class="num">130.71 us</td>
+                <td class="num">100.62 us</td>
+                <td class="speedup-cell">1.30x</td>
+              </tr>
+              <tr>
+                <td>64-account Sticky routing cache hit</td>
+                <td class="num">Linear scan</td>
+                <td class="num">110.6 ns</td>
+                <td class="speedup-cell">Constant O(1)</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <div class="card">
-          <div class="kicker" style="color:#4338CA">03 STATUS</div>
-          <h3>Engineering Rigor</h3>
-          <ul><li>Rust backend and React UI tested in CI</li><li>CodeQL and updated Cargo security deps</li><li>Transparent WIP scope for UI wiring</li><li>MIT licensed local developer utility</li></ul>
-        </div></section>
-    <img class="poster" src="./assets/brand/poster.png" alt="Codex Manager architecture overview">
-    <footer class="footer">
-      <span>MIT License · muhib-karim/codex-manager</span>
-      <span><a href="https://github.com/muhib-karim/codex-manager">Source</a> · <a href="https://github.com/muhib-karim/codex-manager/issues">Issues</a></span>
-    <div style="width:100%;display:flex;justify-content:center;margin-top:10px"><a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer" style="display:inline-flex;align-items:center;gap:8px;background:#FFDD00;color:#0B1320;font-weight:700;padding:8px 14px;border-radius:8px;text-decoration:none;font-size:13px;line-height:1.2;border:1px solid #E5C100"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 8h1a4 4 0 0 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><line x1="6" y1="2" x2="6" y2="4"/><line x1="10" y1="2" x2="10" y2="4"/><line x1="14" y1="2" x2="14" y2="4"/></svg><span>Buy Me a Coffee</span></a></div>
-<!-- REPO_BADGES_BAR:START -->
-<div class="repo-badges-bar" style="display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:8px;margin:14px auto 8px;width:100%">
-  <a href="https://github.com/muhib-karim/codex-manager/tags" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/v/tag/muhib-karim/codex-manager?style=for-the-badge&amp;color=F6B13E&amp;label=Version" alt="Version" style="height:26px"></a>
-  <a href="https://github.com/muhib-karim/codex-manager/stargazers" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/stars/muhib-karim/codex-manager?style=for-the-badge&color=FBBF24&label=Stars" alt="GitHub Stars" style="height:26px"></a>
-  <a href="https://github.com/muhib-karim/codex-manager/network/members" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/forks/muhib-karim/codex-manager?style=for-the-badge&color=38BDF8&label=Forks" alt="GitHub Forks" style="height:26px"></a>
-  <a href="https://github.com/muhib-karim/codex-manager/blob/main/LICENSE" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/github/license/muhib-karim/codex-manager?style=for-the-badge&color=A78BFA&label=License" alt="License" style="height:26px"></a>
-  <a href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer"><img src="https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=071222&labelColor=0B192E" alt="Buy Me a Coffee" style="height:26px"></a>
-</div>
-<!-- REPO_BADGES_BAR:END -->
-</footer>
-  </div>
+      </div>
+    </section>
+
+    <section class="band" id="quickstart">
+      <div class="container split-two">
+        <div>
+          <h2>Run the UI or Rust suite locally</h2>
+          <p>Requires Node.js 20+ for the React frontend, and a stable Rust toolchain plus Tauri v2 prerequisites for the desktop shell.</p>
+          <div class="code-panel">
+            <div class="code-panel-bar">
+              <span>bash</span>
+              <button class="copy-mini" type="button" data-copy="git clone https://github.com/muhib-karim/codex-manager.git
+cd codex-manager
+npm ci
+npm test && npm run build
+cd src-tauri && cargo test --locked">Copy</button>
+            </div>
+            <pre><code>git clone https://github.com/muhib-karim/codex-manager.git
+cd codex-manager
+npm ci
+npm test &amp;&amp; npm run build
+cd src-tauri &amp;&amp; cargo test --locked</code></pre>
+          </div>
+        </div>
+
+        <div>
+          <h2>Transparent prototype status</h2>
+          <p>Codex Manager is an active work-in-progress prototype. Verify scope before relying on it for production credentials.</p>
+          <ul class="scope-list">
+            <li>
+              <span class="scope-title">React 19 UI (Browser build)</span>
+              <span class="scope-detail">Linted, type-checked, and covered by Vitest across Node 20 and 22 in CI.</span>
+            </li>
+            <li>
+              <span class="scope-title">Rust backend (src-tauri)</span>
+              <span class="scope-detail">Vault encryption, Axum proxy, and 4 routing strategies tested with cargo clippy and cargo test --locked.</span>
+            </li>
+            <li>
+              <span class="scope-title">UI-to-backend wiring pending</span>
+              <span class="scope-detail">The typed contract in src/lib/backend.ts matches all 24 Tauri commands; live invoke() integration is not wired yet.</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span>MIT License · Codex Manager · Built by <a class="footer-link" href="https://muhibkarim.me/" target="_blank" rel="noopener noreferrer">Muhib Al Karim</a></span>
+      <nav class="footer-links" aria-label="Footer">
+        <a class="footer-link" href="https://github.com/muhib-karim/codex-manager">Source</a>
+        <a class="footer-link" href="https://github.com/muhib-karim/codex-manager/blob/main/SECURITY.md">Security</a>
+        <a class="footer-link" href="https://github.com/muhib-karim/codex-manager/releases">Releases</a>
+        <a class="footer-link" href="https://buymeacoffee.com/muhib.karim" target="_blank" rel="noopener noreferrer">Support on Buy Me a Coffee</a>
+      </nav>
+    </div>
+  </footer>
+
+  <div class="sr-live" aria-live="polite" id="live-status"></div>
+
+  <script>
+    (function () {
+      var STRATEGIES = {
+        least_utilized: {
+          endpoint: 'http://127.0.0.1:8080/v1/chat/completions',
+          selectedId: 'acct-b',
+          latency: 'Selection: lowest spend ratio (18.4% daily limit)',
+          breaker: 'Breaker: 0/3 failures · Closed',
+          accounts: [
+            { id: 'acct-a', name: 'prod-primary', key: 'sk-prod-****9a4f', usage: '74.2% quota', priority: 'p=10', status: 'standby' },
+            { id: 'acct-b', name: 'team-overflow', key: 'sk-team-****3c12', usage: '18.4% quota', priority: 'p=5', status: 'selected' },
+            { id: 'acct-c', name: 'backup-pool', key: 'sk-bkp-****7e08', usage: '99.1% quota', priority: 'p=1', status: 'breaker' }
+          ],
+          log: [
+            'POST /v1/chat/completions  (4,218 B)',
+            'peek_routing_hints -> model="gpt-4.1", stream=true',
+            'resolve(least_utilized) -> team-overflow (18.4%)',
+            'upstream -> 200 OK · zero-copy SSE stream'
+          ].join('\n')
+        },
+        round_robin: {
+          endpoint: 'http://127.0.0.1:8080/v1/responses',
+          selectedId: 'acct-a',
+          latency: 'Route lookup: 91.5 ns (atomic sequence cursor)',
+          breaker: 'Breaker: 0/3 failures · Closed',
+          accounts: [
+            { id: 'acct-a', name: 'prod-primary', key: 'sk-prod-****9a4f', usage: 'seq #408', priority: 'eligible', status: 'selected' },
+            { id: 'acct-b', name: 'team-overflow', key: 'sk-team-****3c12', usage: 'seq #409', priority: 'eligible', status: 'standby' },
+            { id: 'acct-c', name: 'backup-pool', key: 'sk-bkp-****7e08', usage: '429 cooldown', priority: '42s left', status: 'breaker' }
+          ],
+          log: [
+            'POST /v1/responses  Bearer sk-codex-manager',
+            'rr_cursor.fetch_add(1, Relaxed) % eligible -> 0',
+            'resolve(round_robin) -> prod-primary (91.5 ns)',
+            'upstream -> 200 OK · pooled reqwest keep-alive'
+          ].join('\n')
+        },
+        priority: {
+          endpoint: 'http://127.0.0.1:8080/v1/embeddings',
+          selectedId: 'acct-a',
+          latency: 'Selection: highest priority tier (priority=10)',
+          breaker: 'Breaker: 0/3 failures · Closed',
+          accounts: [
+            { id: 'acct-a', name: 'prod-primary', key: 'sk-prod-****9a4f', usage: 'priority 10', priority: '74.2% used', status: 'selected' },
+            { id: 'acct-b', name: 'team-overflow', key: 'sk-team-****3c12', usage: 'priority 5', priority: '18.4% used', status: 'standby' },
+            { id: 'acct-c', name: 'backup-pool', key: 'sk-bkp-****7e08', usage: 'priority 1', priority: 'disabled', status: 'breaker' }
+          ],
+          log: [
+            'POST /v1/embeddings  model="text-embedding-3-large"',
+            'filter_eligible(scope, limits, circuit_breaker)',
+            'resolve(priority) -> prod-primary (priority=10)',
+            'upstream -> 200 OK · key zeroized on Drop'
+          ].join('\n')
+        },
+        sticky: {
+          endpoint: 'http://127.0.0.1:8080/v1/chat/completions',
+          selectedId: 'acct-b',
+          latency: 'Cache lookup: 110.6 ns (O(1) session hash hit)',
+          breaker: 'Breaker: 0/3 failures · Closed',
+          accounts: [
+            { id: 'acct-a', name: 'prod-primary', key: 'sk-prod-****9a4f', usage: '0 cache hits', priority: 'idle', status: 'standby' },
+            { id: 'acct-b', name: 'team-overflow', key: 'sk-team-****3c12', usage: 'session 9f2a', priority: 'pinned', status: 'selected' },
+            { id: 'acct-c', name: 'backup-pool', key: 'sk-bkp-****7e08', usage: 'cooldown', priority: 'skipped', status: 'breaker' }
+          ],
+          log: [
+            'POST /v1/chat/completions  msg_hash=0x9f2a41e8',
+            'sticky_sessions.get(0x9f2a41e8) -> hit (110.6 ns)',
+            'resolve(sticky) -> team-overflow (prefix pinned)',
+            'upstream -> 200 OK · prompt cache locality kept'
+          ].join('\n')
+        }
+      };
+
+      var rowsEl = document.getElementById('vault-rows');
+      var outputEl = document.getElementById('dispatch-output');
+      var latencyEl = document.getElementById('dispatch-latency');
+      var breakerEl = document.getElementById('dispatch-breaker');
+      var urlEl = document.getElementById('workbench-url');
+      var tabs = document.querySelectorAll('.strategy-tab');
+
+      function renderStrategy(key) {
+        var data = STRATEGIES[key] || STRATEGIES.least_utilized;
+        urlEl.textContent = data.endpoint;
+        rowsEl.innerHTML = data.accounts.map(function (acc) {
+          var isSelected = acc.id === data.selectedId;
+          var stateLabel = acc.status === 'selected' ? 'Selected' : (acc.status === 'breaker' ? 'Cooldown' : 'Standby');
+          var stateClass = acc.status === 'selected' ? 'state-selected' : (acc.status === 'breaker' ? 'state-breaker' : 'state-standby');
+          return (
+            '<div class="account-row' + (isSelected ? ' is-selected' : '') + '">' +
+              '<div>' +
+                '<div class="acct-name">' + acc.name + '</div>' +
+                '<div class="acct-key">' + acc.key + '</div>' +
+              '</div>' +
+              '<div class="acct-meter">' + acc.usage + '</div>' +
+              '<div class="acct-state ' + stateClass + '">' + stateLabel + '</div>' +
+            '</div>'
+          );
+        }).join('');
+        outputEl.textContent = data.log;
+        latencyEl.textContent = data.latency;
+        breakerEl.textContent = data.breaker;
+      }
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          tabs.forEach(function (t) { t.setAttribute('aria-selected', 'false'); });
+          tab.setAttribute('aria-selected', 'true');
+          renderStrategy(tab.getAttribute('data-strategy'));
+        });
+      });
+
+      renderStrategy('least_utilized');
+
+      var themeBtn = document.getElementById('theme-toggle');
+      var themeLabel = document.getElementById('theme-label');
+      function syncThemeLabel() {
+        var current = document.documentElement.getAttribute('data-theme') || 'dark';
+        themeLabel.textContent = current === 'dark' ? 'Light' : 'Dark';
+      }
+      syncThemeLabel();
+
+      themeBtn.addEventListener('click', function () {
+        var current = document.documentElement.getAttribute('data-theme') || 'dark';
+        var next = current === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        try { localStorage.setItem('cm-docs-theme', next); } catch (e) {}
+        syncThemeLabel();
+      });
+
+      var live = document.getElementById('live-status');
+      document.querySelectorAll('[data-copy]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var text = btn.getAttribute('data-copy');
+          if (!navigator.clipboard) return;
+          navigator.clipboard.writeText(text).then(function () {
+            var orig = btn.textContent;
+            btn.textContent = 'Copied';
+            live.textContent = 'Command copied to clipboard';
+            setTimeout(function () { btn.textContent = orig; }, 1600);
+          });
+        });
+      });
+    })();
+  </script>
 </body>
 </html>
